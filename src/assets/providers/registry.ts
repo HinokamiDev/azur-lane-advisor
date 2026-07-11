@@ -26,7 +26,7 @@ export const PROVIDERS: readonly ProviderInfo[] = [
     id: "fernando",
     name: "Fernando2603/AzurLane",
     upstreamUrl: "https://github.com/Fernando2603/AzurLane",
-    supports: ["ship-painting", "skill-icon"],
+    supports: ["ship-painting", "skill-icon", "equipment-icon"],
     licenseStatus: "license-not-found",
     licenseNote:
       "Fernando2603/AzurLane has no identifiable license. No redistribution right has been established.",

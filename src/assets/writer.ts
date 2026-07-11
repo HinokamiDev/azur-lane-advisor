@@ -5,6 +5,7 @@ import { AssetError } from "./errors.ts";
 import {
   AssetCatalogManifest,
   CATALOG_FILES,
+  EquipmentAssets,
   ShipAssets,
   SkillAssets,
   type AssetCatalog,
@@ -39,13 +40,16 @@ export async function writeCatalog(
   // 1. Validate before touching anything on disk.
   const ships = z.array(ShipAssets).parse(catalog.ships);
   const skills = z.array(SkillAssets).parse(catalog.skills);
+  const equipment = z.array(EquipmentAssets).parse(catalog.equipment);
 
   // 2. Serialize + hash the payload files, then fold the hashes into the manifest.
   const shipsBody = stringifyDeterministic(ships);
   const skillsBody = stringifyDeterministic(skills);
+  const equipmentBody = stringifyDeterministic(equipment);
   const files: Record<string, string> = {
     [CATALOG_FILES.ships]: sha256(shipsBody),
     [CATALOG_FILES.skills]: sha256(skillsBody),
+    [CATALOG_FILES.equipment]: sha256(equipmentBody),
   };
   const manifest = AssetCatalogManifest.parse({ ...catalog.manifest, files });
   const manifestBody = stringifyDeterministic(manifest);
@@ -54,6 +58,7 @@ export async function writeCatalog(
     [CATALOG_FILES.manifest, manifestBody],
     [CATALOG_FILES.ships, shipsBody],
     [CATALOG_FILES.skills, skillsBody],
+    [CATALOG_FILES.equipment, equipmentBody],
   ];
 
   // 3. All temps first, then rename.

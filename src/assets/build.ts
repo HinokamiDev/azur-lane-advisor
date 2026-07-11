@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
-import { Ship, Skill } from "../normalization/schemas.ts";
+import { Equipment, Ship, Skill } from "../normalization/schemas.ts";
 import { MASTER_DIR_REL } from "../normalization/sync.ts";
 import { UpstreamSourcesManifest } from "../data-sources/manifest.ts";
 import { AssetError } from "./errors.ts";
@@ -11,6 +11,7 @@ import { PROVIDERS, providerPriority } from "./providers/registry.ts";
 import {
   ASSET_CATALOG_SCHEMA_VERSION,
   AssetCatalogManifest,
+  EquipmentAssets,
   ShipAssets,
   SkillAssets,
   type AssetCandidate,
@@ -20,6 +21,7 @@ import {
 export interface BuildInputs {
   readonly ships: readonly Ship[];
   readonly skills: readonly Skill[];
+  readonly equipment: readonly Equipment[];
   readonly lycoris: LycorisImageSource;
   readonly fernando: FernandoImageSource | null;
   readonly fernandoCommit: string | null;
@@ -37,7 +39,8 @@ export function loadBuildInputs(projectRoot: string): BuildInputs {
   const masterDir = resolve(projectRoot, MASTER_DIR_REL);
   const shipsPath = resolve(masterDir, "ships.json");
   const skillsPath = resolve(masterDir, "skills.json");
-  const missing = [shipsPath, skillsPath].filter((p) => !existsSync(p));
+  const equipmentPath = resolve(masterDir, "equipment.json");
+  const missing = [shipsPath, skillsPath, equipmentPath].filter((p) => !existsSync(p));
   if (missing.length > 0) {
     throw new AssetError(
       "missing-inputs",
@@ -48,6 +51,7 @@ export function loadBuildInputs(projectRoot: string): BuildInputs {
 
   const ships = z.array(Ship).parse(JSON.parse(readFileSync(shipsPath, "utf8")));
   const skills = z.array(Skill).parse(JSON.parse(readFileSync(skillsPath, "utf8")));
+  const equipment = z.array(Equipment).parse(JSON.parse(readFileSync(equipmentPath, "utf8")));
 
   const manifestPath = resolve(projectRoot, "data/manifests/upstream-sources.json");
   if (!existsSync(manifestPath)) {
@@ -75,6 +79,7 @@ export function loadBuildInputs(projectRoot: string): BuildInputs {
   return {
     ships,
     skills,
+    equipment,
     lycoris: loadLycorisImageSource(projectRoot),
     fernando,
     fernandoCommit,
@@ -128,9 +133,23 @@ export function buildCatalog(inputs: BuildInputs): AssetCatalog {
     skills.push({ skillId: skill.id, icons });
   }
 
+  // Equipment icons: Fernando only, keyed by the CANONICAL equipment id.
+  const equipment: EquipmentAssets[] = [];
+  for (const item of inputs.equipment) {
+    const icons: AssetCandidate[] = [];
+    const feIcon = inputs.fernando?.equipmentIcon(item.id) ?? null;
+    if (feIcon) icons.push(feIcon);
+
+    if (icons.length === 0) continue;
+    icons.sort(byPriority);
+    candidates += icons.length;
+    equipment.push({ equipmentId: item.id, icons });
+  }
+
   // Deterministic ordering, independent of master-file order.
   ships.sort((a, b) => a.shipId.localeCompare(b.shipId));
   skills.sort((a, b) => a.skillId.localeCompare(b.skillId));
+  equipment.sort((a, b) => a.equipmentId.localeCompare(b.equipmentId));
 
   const shipsWithThumbnail = ships.filter((s) => s.thumbnails.length > 0).length;
   const shipsWithPainting = ships.filter((s) => s.paintings.length > 0).length;
@@ -149,13 +168,16 @@ export function buildCatalog(inputs: BuildInputs): AssetCatalog {
       shipsWithThumbnail,
       shipsWithPainting,
       skillsWithIcon: skills.length,
+      masterEquipment: inputs.equipment.length,
+      equipmentWithIcon: equipment.length,
       shipsWithNoAsset: inputs.ships.length - ships.length,
       skillsWithNoIcon: inputs.skills.length - skills.length,
+      equipmentWithNoIcon: inputs.equipment.length - equipment.length,
       candidates,
     },
     // Filled in by the writer, which is what hashes the serialized bytes.
     files: {},
   };
 
-  return { manifest, ships, skills };
+  return { manifest, ships, skills, equipment };
 }

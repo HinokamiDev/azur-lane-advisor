@@ -1123,3 +1123,430 @@ body {
   grid-column: 1 / -1;
   color: var(--text-dim);
 }
+
+/* ================================================================
+   Equipment — tabs, cards, inventory. Same language as the ship
+   catalog: navy surfaces, cyan accent, rarity as the only colour.
+   ================================================================ */
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--navy-800);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.tabs__tab {
+  padding: 6px 14px;
+  min-height: 32px;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-dim);
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tabs__tab:hover {
+  color: var(--text);
+}
+
+.tabs__tab[aria-current="page"] {
+  color: #04252a;
+  background: var(--accent);
+}
+
+.tabs__tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Equipment cards are wider and shorter than portrait cards. */
+.grid--equipment {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (min-width: 560px) {
+  .grid--equipment {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 900px) {
+  .grid--equipment {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1200px) {
+  .grid--equipment {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+.eqcard {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  appearance: none;
+  background: linear-gradient(180deg, var(--navy-800), var(--navy-850));
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  box-shadow: var(--shadow);
+  transition: transform 0.16s ease, border-color 0.16s ease;
+}
+
+@media (hover: hover) {
+  .eqcard:hover {
+    transform: translateY(-2px);
+    border-color: var(--line-strong);
+  }
+}
+
+.eqcard:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.eqcard[data-owned="true"] {
+  border-color: rgba(69, 211, 211, 0.45);
+}
+
+.eqcard__top {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px 10px 8px;
+  background: radial-gradient(120% 90% at 50% 0%, var(--navy-700), var(--navy-850));
+  border-bottom: 1px solid var(--line);
+}
+
+.eqicon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--navy-850);
+  border: 1px solid var(--line);
+  color: var(--accent);
+}
+
+.eqicon--lg {
+  width: 84px;
+  height: 84px;
+  flex: none;
+}
+
+.eqicon__img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.eqicon__placeholder {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+.eqicon__placeholder svg {
+  width: 60%;
+  height: auto;
+}
+
+.eqcard__owned {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 2px 7px;
+  font-size: 0.6rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #04252a;
+  background: var(--accent);
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.eqcard__body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 10px 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.eqcard__name {
+  display: block;
+  font-size: 0.84rem;
+  font-weight: 620;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eqcard__meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 0.72rem;
+  color: var(--text-dim);
+}
+
+.eqcard__type {
+  flex: none;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.eqcard__faction {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eqcard__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 5px;
+}
+
+.eqcard__rarity {
+  padding: 1px 6px;
+  font-size: 0.6rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  border-radius: 999px;
+  color: var(--navy-900);
+  background: var(--r-common);
+}
+
+.eqcard[data-rarity="rare"] .eqcard__rarity { background: var(--r-rare); }
+.eqcard[data-rarity="elite"] .eqcard__rarity { background: var(--r-elite); }
+.eqcard[data-rarity="super_rare"] .eqcard__rarity { background: var(--r-super); }
+.eqcard[data-rarity="ultra_rare"] .eqcard__rarity { background: var(--r-ultra); }
+
+.eqcard__id {
+  font-size: 0.66rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+}
+
+/* ---------- Equipment detail ---------- */
+
+.eqhero {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.eqhero .detail__facts {
+  flex: 1;
+  min-width: 0;
+}
+
+.eqstats {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.eqstats li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.82rem;
+}
+
+.eqstats__label {
+  color: var(--text-dim);
+}
+
+.eqstats__value {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.eqstats__value strong {
+  color: var(--accent);
+}
+
+.eqstats__at {
+  color: var(--text-faint);
+  font-size: 0.72rem;
+}
+
+.compat {
+  display: grid;
+  gap: 8px;
+}
+
+.compat__row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.compat__label {
+  flex: none;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--text-faint);
+}
+
+.compat__hulls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.compat__hull {
+  padding: 1px 6px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--accent);
+  background: var(--accent-glow);
+  border: 1px solid var(--accent-dim);
+  border-radius: 4px;
+}
+
+/* ---------- Owned physical copies ---------- */
+
+.copies {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 7px;
+}
+
+.copy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--navy-850);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  min-height: 48px;
+}
+
+.copy__enh {
+  flex: none;
+  min-width: 42px;
+  padding: 3px 8px;
+  text-align: center;
+  font-size: 0.86rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  background: var(--accent-glow);
+  border: 1px solid var(--accent-dim);
+  border-radius: 6px;
+}
+
+.copy__info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+/* The copy id is secondary — it identifies the physical item, nothing more. */
+.copy__id {
+  font-size: 0.7rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text-faint);
+}
+
+.copy__when {
+  font-size: 0.68rem;
+  color: var(--text-faint);
+}
+
+.copy__actions {
+  display: flex;
+  gap: 5px;
+  flex: none;
+}
+
+.copy__edit,
+.copy__confirm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+.copy__warn {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.78rem;
+  color: #ffd9a8;
+}
+
+.button--sm {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 0.78rem;
+}
+
+.button--danger {
+  color: #2a0508;
+  background: #ff8f8f;
+  border-color: #ff8f8f;
+}
+
+.button--danger:hover {
+  background: #ffa9a9;
+  border-color: #ffa9a9;
+}
+
+.field__input--sm {
+  height: 32px;
+  width: 74px;
+  padding: 0 8px;
+}
+
+.form--row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.form--row .field {
+  flex: 0 1 110px;
+}

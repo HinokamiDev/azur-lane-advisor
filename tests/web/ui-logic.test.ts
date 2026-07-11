@@ -206,5 +206,20 @@ describe("browser bundle boundaries", () => {
     for (const banned of ["level", "observedAt", "lastConfirmedAt", "dock", "history"]) {
       expect(schema).not.toContain(`${banned}:`);
     }
+    // The equipment catalog carries no personal inventory either.
+    for (const banned of ["copyId", "copies", "ownedCount", "enhancement:"]) {
+      expect(schema).not.toContain(banned);
+    }
+  });
+
+  it("the public catalogs do not depend on the account API", async () => {
+    // If the account API fails, the catalogs must still render. That is only
+    // structurally guaranteed if the catalog loaders never import the API client.
+    for (const file of ["web/src/lib/catalog.ts", "web/src/lib/equipment-catalog.ts"]) {
+      const source = await readFile(resolve(projectRoot, file), "utf8");
+      expect(source, `${file} must not import the account API client`).not.toMatch(
+        /from\s+["']\.\/(api|equipment-api)\.ts["']/,
+      );
+    }
   });
 });

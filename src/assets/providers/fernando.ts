@@ -4,10 +4,11 @@ import { AssetError } from "../errors.ts";
 import type { AssetCandidate } from "../schemas.ts";
 
 /**
- * Fernando image provider — ship default paintings and skill icons.
+ * Fernando image provider — ship default paintings, skill icons, equipment icons.
  *
  * All knowledge of the Fernando file shapes lives here. Nothing outside this
- * module reads `ship_skin.json` / `skill_icon.json` or builds a Fernando URL.
+ * module reads `ship_skin.json` / `skill_icon.json` / `equipment_icon.json` or
+ * builds a Fernando URL.
  *
  * Verified against Fernando2603/AzurLane at the pinned commit:
  *   - `ship_skin.json` is keyed by CANONICAL ship id (gid). Each record has a
@@ -15,8 +16,12 @@ import type { AssetCandidate } from "../schemas.ts";
  *     (Belfast 20212 -> skin 202120). That default skin's `painting` is a
  *     complete https URL. This holds for all 750 ships Fernando covers.
  *   - `skill_icon.json` maps CANONICAL skill id -> complete https URL directly.
- *     It is keyed by skill id, NOT by master's `iconRef` (which lives in a
- *     different, deduplicated asset-id space).
+ *   - `equipment_icon.json` maps CANONICAL equipment id -> complete https URL
+ *     (848 of 928 master equipment records).
+ *
+ * Both icon maps are keyed by the canonical ENTITY id, NOT by master's
+ * `iconRef` — that lives in a different, deduplicated asset-id space (416
+ * equipment records have `iconRef !== id`). Keying by iconRef would mis-resolve.
  */
 
 interface FernandoSkin {
@@ -29,10 +34,12 @@ interface FernandoShipSkins {
 
 const SHIP_SKIN_REL = "ship_skin.json";
 const SKILL_ICON_REL = "skill_icon.json";
+const EQUIP_ICON_REL = "equipment_icon.json";
 
 export interface FernandoImageSource {
   painting(shipId: string): AssetCandidate | null;
   skillIcon(skillId: string): AssetCandidate | null;
+  equipmentIcon(equipmentId: string): AssetCandidate | null;
 }
 
 function httpsUrl(v: unknown): string | null {
@@ -48,8 +55,9 @@ export function defaultSkinId(shipId: string): string | null {
 export function loadFernandoImageSource(clonePath: string): FernandoImageSource {
   const shipSkinPath = resolve(clonePath, SHIP_SKIN_REL);
   const skillIconPath = resolve(clonePath, SKILL_ICON_REL);
+  const equipIconPath = resolve(clonePath, EQUIP_ICON_REL);
 
-  for (const p of [shipSkinPath, skillIconPath]) {
+  for (const p of [shipSkinPath, skillIconPath, equipIconPath]) {
     if (!existsSync(p)) {
       throw new AssetError(
         "missing-inputs",
@@ -63,6 +71,7 @@ export function loadFernandoImageSource(clonePath: string): FernandoImageSource 
     FernandoShipSkins
   >;
   const skillIcons = JSON.parse(readFileSync(skillIconPath, "utf8")) as Record<string, unknown>;
+  const equipIcons = JSON.parse(readFileSync(equipIconPath, "utf8")) as Record<string, unknown>;
 
   return {
     painting(shipId) {
@@ -84,6 +93,16 @@ export function loadFernandoImageSource(clonePath: string): FernandoImageSource 
         provider: "fernando",
         url,
         sourceRef: `fernando:${SKILL_ICON_REL}#${skillId}`,
+      };
+    },
+
+    equipmentIcon(equipmentId) {
+      const url = httpsUrl(equipIcons[equipmentId]);
+      if (url === null) return null;
+      return {
+        provider: "fernando",
+        url,
+        sourceRef: `fernando:${EQUIP_ICON_REL}#${equipmentId}`,
       };
     },
   };

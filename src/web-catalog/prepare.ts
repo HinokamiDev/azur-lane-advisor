@@ -10,8 +10,15 @@ import { loadCatalog } from "../assets/loader.ts";
 import { AssetResolver } from "../assets/resolver.ts";
 import { syncAssets } from "../assets/sync.ts";
 import { ASSETS_DIR_REL, CATALOG_FILES } from "../assets/schemas.ts";
+import { loadMasterData } from "../account/master.ts";
 import { buildWebCatalog } from "./build.ts";
-import { WebCatalog, WEB_CATALOG_REL } from "./schemas.ts";
+import { buildWebEquipmentCatalog } from "./build-equipment.ts";
+import {
+  WebCatalog,
+  WebEquipmentCatalog,
+  WEB_CATALOG_REL,
+  WEB_EQUIPMENT_REL,
+} from "./schemas.ts";
 
 export class WebPrepareError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
@@ -27,10 +34,13 @@ export interface PrepareOptions {
 
 export interface PrepareResult {
   readonly path: string;
+  readonly equipmentPath: string;
   readonly shipCount: number;
   readonly withThumbnail: number;
   readonly withPainting: number;
   readonly withoutImage: number;
+  readonly equipmentCount: number;
+  readonly equipmentWithIcon: number;
   readonly assetCatalogGenerated: boolean;
 }
 
@@ -62,33 +72,45 @@ export async function prepareWebCatalog(
 
   const ships = z.array(Ship).parse(JSON.parse(readFileSync(shipsPath, "utf8")));
 
-  // Reuse the existing asset sync; do not duplicate its provider logic.
+  // Reuse the existing asset sync; do not duplicate its provider logic. A
+  // missing OR stale (older-schema) catalog is regenerated the same way.
   const assetsDir = resolve(projectRoot, ASSETS_DIR_REL);
   let assetCatalogGenerated = false;
-  if (!existsSync(resolve(assetsDir, CATALOG_FILES.manifest))) {
+
+  const generateAssets = async (why: string): Promise<void> => {
     try {
       await syncAssets(projectRoot);
       assetCatalogGenerated = true;
     } catch (cause) {
       const detail = cause instanceof Error ? cause.message : String(cause);
       throw new WebPrepareError(
-        `The asset-reference catalog is missing and could not be generated.\n\n${detail}\n\n` +
+        `The asset-reference catalog ${why} and could not be generated.\n\n${detail}\n\n` +
           `Generate it yourself with:\n  npm run assets:sync`,
         { cause },
       );
     }
+  };
+
+  if (!existsSync(resolve(assetsDir, CATALOG_FILES.manifest))) {
+    await generateAssets("is missing");
   }
 
   let resolver: AssetResolver;
   try {
     resolver = new AssetResolver(loadCatalog(assetsDir));
-  } catch (cause) {
-    const detail = cause instanceof AssetError ? cause.message : String(cause);
-    throw new WebPrepareError(
-      `The asset-reference catalog could not be loaded.\n\n${detail}\n\n` +
-        `Regenerate it with:\n  npm run assets:sync`,
-      { cause },
-    );
+  } catch (first) {
+    // Most likely an older catalog schema. Regenerate once, then retry.
+    await generateAssets("is unreadable");
+    try {
+      resolver = new AssetResolver(loadCatalog(assetsDir));
+    } catch (cause) {
+      const detail = cause instanceof AssetError ? cause.message : String(cause);
+      throw new WebPrepareError(
+        `The asset-reference catalog could not be loaded.\n\n${detail}\n\n` +
+          `Regenerate it with:\n  npm run assets:sync`,
+        { cause: first },
+      );
+    }
   }
 
   const catalog = buildWebCatalog(ships, resolver);
@@ -100,6 +122,14 @@ export async function prepareWebCatalog(
   const path = resolve(projectRoot, WEB_CATALOG_REL);
   await writeAtomic(path, body, options.writeFileImpl);
 
+  // Equipment catalog — a separate generated file, same rules.
+  const equipmentCatalog = buildWebEquipmentCatalog(loadMasterData(projectRoot), resolver);
+  const validatedEquipment = WebEquipmentCatalog.parse(equipmentCatalog);
+  const equipmentBody = stringifyDeterministic(validatedEquipment);
+
+  const equipmentPath = resolve(projectRoot, WEB_EQUIPMENT_REL);
+  await writeAtomic(equipmentPath, equipmentBody, options.writeFileImpl);
+
   const withThumbnail = validated.ships.filter((s) => s.thumbnails.length > 0).length;
   const withPainting = validated.ships.filter((s) => s.paintings.length > 0).length;
   const withoutImage = validated.ships.filter(
@@ -108,10 +138,13 @@ export async function prepareWebCatalog(
 
   return {
     path,
+    equipmentPath,
     shipCount: validated.ships.length,
     withThumbnail,
     withPainting,
     withoutImage,
+    equipmentCount: validatedEquipment.equipment.length,
+    equipmentWithIcon: validatedEquipment.equipment.filter((e) => e.icons.length > 0).length,
     assetCatalogGenerated,
   };
 }

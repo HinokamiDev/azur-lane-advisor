@@ -2,6 +2,7 @@ import { providerById } from "./providers/registry.ts";
 import type {
   AssetCandidate,
   AssetCatalog,
+  EquipmentAssets,
   ProviderInfo,
   ShipAssets,
   SkillAssets,
@@ -20,12 +21,14 @@ import type {
 export class AssetResolver {
   readonly #ships: ReadonlyMap<string, ShipAssets>;
   readonly #skills: ReadonlyMap<string, SkillAssets>;
+  readonly #equipment: ReadonlyMap<string, EquipmentAssets>;
   readonly #catalog: AssetCatalog;
 
   constructor(catalog: AssetCatalog) {
     this.#catalog = catalog;
     this.#ships = new Map(catalog.ships.map((s) => [s.shipId, s]));
     this.#skills = new Map(catalog.skills.map((s) => [s.skillId, s]));
+    this.#equipment = new Map(catalog.equipment.map((e) => [e.equipmentId, e]));
   }
 
   get catalog(): AssetCatalog {
@@ -45,6 +48,11 @@ export class AssetResolver {
   /** Ordered icon candidates for a canonical skill id; [] if none. */
   skillIcons(skillId: string): readonly AssetCandidate[] {
     return this.#skills.get(skillId)?.icons ?? [];
+  }
+
+  /** Ordered icon candidates for a canonical equipment id; [] if none. */
+  equipmentIcons(equipmentId: string): readonly AssetCandidate[] {
+    return this.#equipment.get(equipmentId)?.icons ?? [];
   }
 
   /** Provider metadata, including the license status of its images. */

@@ -22,12 +22,15 @@ Implemented:
   observations, changes, and confirmations, stored locally. See
   [Personal Dock tracker](#personal-dock-tracker).
 
+- **Ship catalog + Equipment web UI** (`npm run web:dev`) — browse ships and
+  equipment, edit your Dock, and track equipment as individual physical copies.
+
 Not yet implemented:
 
-- Equipment, augment, retrofit, affinity, oath, duplicate, and fleet tracking.
+- Assigning equipment to ships, slot validation, fleet building, optimization.
+- Augment, retrofit, affinity, oath, and duplicate-ship tracking.
 - Account screenshot import, OCR.
-- Recommendation logic, tier lists, fleet construction.
-- Any UI or graphical interface.
+- Recommendation logic and tier lists.
 
 ## Prerequisites
 
@@ -90,10 +93,33 @@ saved level once the account loads.
 
 The web UI and the CLI read and write **the same local account file**
 (`.local/account.json`, or `AZUR_LANE_ACCOUNT_PATH`) through the same account
-domain — edit in either, see it in both. Only **ship level and skill levels** are
-editable so far; **review sessions remain CLI-only**. The app stays local-first:
-no account, no sign-in, no cloud service, and the account API is bound to
-localhost and served by the same Vite process (dev *and* preview).
+domain — edit in either, see it in both. **Review sessions remain CLI-only.** The
+app stays local-first: no account, no sign-in, no cloud service, and the account
+API is bound to localhost and served by the same Vite process (dev *and*
+preview).
+
+### Equipment tab
+
+Switch to **Equipment** in the header for the full equipment catalog (928 items),
+searchable by name, alias, or canonical ID. Clicking a card opens its detail
+panel: icon, rarity, type, faction, stats, hull compatibility, and your
+inventory.
+
+Inventory is modelled as **physical copies, not a quantity.** Each copy you add
+is a separate record with its own stable copy ID and its own **enhancement
+level**, so you can own the same Twin 410mm gun at +10, +6, and +0
+simultaneously; editing or removing one never touches the others. Cards show
+`Owned ×3`.
+
+Enhancement is validated against each item's **real maximum from master data**,
+which is per-item — the observed caps are +3, +6, +7, +10, +11, and +13, so no
+fixed cap is assumed.
+
+Not yet: **equipment cannot be assigned to a ship**, and there is no fleet
+builder or optimizer. Compatibility is shown as hull types only; it is not
+evaluated against your ships. Equipment icons load remotely at display time and
+**80 of 928 items have no icon** — those show a placeholder. Inventory stays in
+the same local account file and requires no cloud service.
 
 ```
 npm run web:dev        # prepare the browser catalog, then start the dev server
@@ -133,6 +159,7 @@ npm run assets:sync                        # generate the asset-reference catalo
 npm run assets:lookup -- ship "Belfast"    # thumbnail + painting candidates
 npm run assets:lookup -- ship 20212        # by canonical id
 npm run assets:lookup -- skill 10610       # skill icon candidates
+npm run assets:lookup -- equipment 34100  # equipment icon candidates
 ```
 
 > **These commands resolve URLs only. No image file is ever downloaded**, cached,
@@ -153,9 +180,10 @@ lookup with no candidate reports that and exits successfully:
 | Ship thumbnail | Lycoris images | 752 / 877 ships |
 | Ship painting | Lycoris images, Fernando | 829 / 877 ships |
 | Skill icon | Fernando | 2134 / 3103 skills |
+| Equipment icon | Fernando | 848 / 928 equipment |
 
-Equipment icons, augment icons, skins, and faction/hull/rarity icons are **not**
-resolved — augment and rarity icons have no provider at all.
+Augment icons, skins, and faction/hull/rarity icons are **not** resolved —
+augment and rarity icons have no provider at all.
 
 > **Game artwork is not licensed under this project's GPL.** Azur Lane artwork
 > is the property of Manjuu, Xiamen Yongshi, and Yostar Inc. Both image

@@ -55,7 +55,12 @@ function stubInputs(base: BuildInputs, shipCount = 5): BuildInputs {
         id === base.skills[0]?.id
           ? { provider: "fernando", url: `https://example.test/s/${id}.png`, sourceRef: `stub#${id}` }
           : null,
+      equipmentIcon: (id) =>
+        id === base.equipment[0]?.id
+          ? { provider: "fernando", url: `https://example.test/e/${id}.png`, sourceRef: `stub#${id}` }
+          : null,
     },
+    equipment: base.equipment.slice(0, 3),
   };
 }
 
@@ -140,6 +145,7 @@ describe("catalog generation", () => {
     expect(belfast.thumbnails).toHaveLength(1); // Lycoris still there
     expect(belfast.paintings.map((p) => p.provider)).toEqual(["lycoris-images"]);
     expect(catalog.skills).toHaveLength(0); // skill icons are Fernando-only
+    expect(catalog.equipment).toHaveLength(0); // equipment icons are Fernando-only
     expect(catalog.manifest.sourcePins.fernandoCommit).toBeNull();
   });
 });
@@ -193,10 +199,14 @@ describe("writing and loading", () => {
     const loaded = loadCatalog(dir);
     expect(loaded.ships).toEqual(catalog.ships);
     expect(loaded.skills).toEqual(catalog.skills);
-    expect(loaded.manifest.schemaVersion).toBe(1);
+    expect(loaded.manifest.schemaVersion).toBe(2);
     // Manifest records the pins and a hash per payload file.
     expect(loaded.manifest.sourcePins.lycorisPackageVersion).toBeTruthy();
-    expect(Object.keys(loaded.manifest.files).sort()).toEqual(["ships.json", "skills.json"]);
+    expect(Object.keys(loaded.manifest.files).sort()).toEqual([
+      "equipment.json",
+      "ships.json",
+      "skills.json",
+    ]);
   });
 
   it("writes byte-identical output for identical input", async () => {
@@ -261,7 +271,7 @@ describe("writing and loading", () => {
       expect.unreachable("should have thrown");
     } catch (err) {
       expect((err as AssetError).code).toBe("unsupported-schema-version");
-      expect((err as AssetError).message).toMatch(/only supports 1/);
+      expect((err as AssetError).message).toMatch(/only supports 2/);
     }
   });
 
@@ -319,12 +329,19 @@ describe("resolver boundaries", () => {
       skills: [
         { skillId: "888", icons: [{ provider: "fernando", url: "https://nowhere.invalid/z.png", sourceRef: "s" }] },
       ],
+      equipment: [
+        {
+          equipmentId: "777",
+          icons: [{ provider: "fernando", url: "https://nowhere.invalid/e.png", sourceRef: "s" }],
+        },
+      ],
     };
 
     const resolver = new AssetResolver(catalog);
     expect(resolver.shipThumbnails("999")[0]!.url).toBe("https://nowhere.invalid/x.png");
     expect(resolver.shipPaintings("999")[0]!.url).toBe("https://nowhere.invalid/y.png");
     expect(resolver.skillIcons("888")[0]!.url).toBe("https://nowhere.invalid/z.png");
+    expect(resolver.equipmentIcons("777")[0]!.url).toBe("https://nowhere.invalid/e.png");
   });
 
   it("keeps provider-specific URL construction out of the resolver source", async () => {

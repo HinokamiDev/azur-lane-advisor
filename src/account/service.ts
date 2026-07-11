@@ -1,12 +1,13 @@
 import { toIsoTimestamp } from "./dates.ts";
 import { AccountError } from "./errors.ts";
-import type { MasterData, MasterShipView } from "./master.ts";
+import type { MasterData, MasterEquipmentView, MasterShipView } from "./master.ts";
 import {
   activeSession,
   emptyAccount,
   skillField,
   type AccountDocument,
   type DockShip,
+  type EquipmentCopy,
   type FieldChange,
   type HistoryEntry,
   type ReviewedShip,
@@ -345,6 +346,116 @@ export class AccountService {
     return confirmed;
   }
 
+  // ---------- equipment inventory ----------
+
+  /**
+   * Every owned physical copy. A stored copy whose equipmentId is no longer in
+   * master data is still returned — unresolved identities are preserved, never
+   * silently dropped.
+   */
+  async listEquipmentCopies(): Promise<readonly EquipmentCopy[]> {
+    const doc = await this.#storage.load();
+    return doc.equipment;
+  }
+
+  /** The copies of one canonical equipment item. */
+  async equipmentCopies(equipmentId: string): Promise<readonly EquipmentCopy[]> {
+    const doc = await this.#storage.load();
+    return doc.equipment.filter((c) => c.equipmentId === equipmentId);
+  }
+
+  /**
+   * Add `count` distinct physical copies at the same enhancement level.
+   *
+   * Each copy gets its own stable `copyId`: three Twin 410mm guns are three
+   * records, not a quantity of three, so they can later diverge and be assigned
+   * individually.
+   */
+  async addEquipmentCopies(
+    equipmentId: string,
+    enhancement: number,
+    count = 1,
+  ): Promise<readonly EquipmentCopy[]> {
+    const doc = await this.#storage.load();
+    const item = this.#requireMasterEquipment(equipmentId);
+    validateEnhancement(item, enhancement);
+
+    if (!Number.isInteger(count) || count < 1 || count > MAX_COPIES_PER_REQUEST) {
+      throw new AccountError(
+        "invalid-copy-count",
+        `copy count must be a whole number between 1 and ${MAX_COPIES_PER_REQUEST}, got ${count}.`,
+      );
+    }
+
+    const nowIso = toIsoTimestamp(this.#now());
+    const added: EquipmentCopy[] = Array.from({ length: count }, () => ({
+      copyId: this.#newId(),
+      equipmentId,
+      enhancement,
+      addedAt: nowIso,
+      updatedAt: nowIso,
+    }));
+
+    await this.#persist({ ...doc, equipment: [...doc.equipment, ...added] });
+    return added;
+  }
+
+  /** Change ONE exact copy. Every other copy is untouched. */
+  async updateEquipmentCopy(copyId: string, enhancement: number): Promise<EquipmentCopy> {
+    const doc = await this.#storage.load();
+    const existing = doc.equipment.find((c) => c.copyId === copyId);
+    if (!existing) {
+      throw new AccountError(
+        "equipment-copy-not-found",
+        `no equipment copy with id ${copyId} is in your inventory.`,
+      );
+    }
+
+    const item = this.#requireMasterEquipment(existing.equipmentId);
+    validateEnhancement(item, enhancement);
+
+    const updated: EquipmentCopy = {
+      ...existing,
+      enhancement,
+      updatedAt: toIsoTimestamp(this.#now()),
+    };
+
+    await this.#persist({
+      ...doc,
+      equipment: doc.equipment.map((c) => (c.copyId === copyId ? updated : c)),
+    });
+    return updated;
+  }
+
+  /** Remove ONE exact copy, by its stable copy id. Siblings are untouched. */
+  async removeEquipmentCopy(copyId: string): Promise<EquipmentCopy> {
+    const doc = await this.#storage.load();
+    const existing = doc.equipment.find((c) => c.copyId === copyId);
+    if (!existing) {
+      throw new AccountError(
+        "equipment-copy-not-found",
+        `no equipment copy with id ${copyId} is in your inventory.`,
+      );
+    }
+
+    await this.#persist({
+      ...doc,
+      equipment: doc.equipment.filter((c) => c.copyId !== copyId),
+    });
+    return existing;
+  }
+
+  #requireMasterEquipment(equipmentId: string): MasterEquipmentView {
+    const item = this.#master.getEquipment(equipmentId);
+    if (!item) {
+      throw new AccountError(
+        "equipment-not-found",
+        `equipment ${equipmentId} is not present in current master data.`,
+      );
+    }
+    return item;
+  }
+
   /** Master ship must exist to ADD or EDIT — but never to LOAD or SHOW. */
   #requireMasterShip(shipId: string): MasterShipView {
     const ship = this.#master.getShip(shipId);
@@ -387,9 +498,16 @@ export class AccountService {
   }
 
   async #persist(doc: AccountDocument): Promise<void> {
-    // Deterministic ship ordering, independent of insertion order.
+    // Deterministic ordering, independent of insertion order. Equipment copies
+    // sort by (equipmentId, addedAt, copyId) so siblings stay grouped and stable.
     const ships = [...doc.ships].sort((a, b) => a.shipId.localeCompare(b.shipId));
-    await this.#storage.save({ ...doc, ships });
+    const equipment = [...doc.equipment].sort(
+      (a, b) =>
+        a.equipmentId.localeCompare(b.equipmentId) ||
+        a.addedAt.localeCompare(b.addedAt) ||
+        a.copyId.localeCompare(b.copyId),
+    );
+    await this.#storage.save({ ...doc, ships, equipment });
   }
 }
 
@@ -443,6 +561,31 @@ export function summarizeReview(session: ReviewSession): ReviewSessionSummary {
     pendingShipIds,
     complete: pendingShipIds.length === 0,
   };
+}
+
+/** A sane ceiling for one batch-add request. */
+export const MAX_COPIES_PER_REQUEST = 50;
+
+/**
+ * Enhancement is 0..maxEnhancement, using the item's REAL master maximum.
+ *
+ * The cap is per-item (observed values: 3, 6, 7, 10, 11, 13) and is trustworthy:
+ * for every equipment record with stats, there is exactly one stat value per
+ * enhancement step (`values.length === maxLevel + 1`). No +10/+13 is assumed.
+ */
+export function validateEnhancement(item: MasterEquipmentView, enhancement: number): void {
+  if (!Number.isInteger(enhancement) || enhancement < 0) {
+    throw new AccountError(
+      "invalid-enhancement",
+      `enhancement must be a whole number of 0 or more, got ${enhancement}.`,
+    );
+  }
+  if (enhancement > item.maxEnhancement) {
+    throw new AccountError(
+      "invalid-enhancement",
+      `${item.name} enhances to +${item.maxEnhancement} at most, got +${enhancement}.`,
+    );
+  }
 }
 
 function sortSkills(skills: readonly SkillProgress[]): SkillProgress[] {

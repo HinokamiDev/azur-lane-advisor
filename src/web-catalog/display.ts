@@ -49,3 +49,50 @@ export function rarityDisplay(code: string): string {
 export function factionDisplay(code: string): string {
   return FACTION_OVERRIDES[code] ?? titleCase(code);
 }
+
+/** Equipment type codes, read from the generated master data (19 distinct). */
+const EQUIPMENT_TYPE_NAMES: Readonly<Record<string, string>> = {
+  dd_gun: "DD Gun",
+  cl_gun: "CL Gun",
+  ca_gun: "CA Gun",
+  cb_gun: "CB Gun",
+  bb_gun: "BB Gun",
+  aa_gun: "AA Gun",
+  aa_gun_fuze: "AA Gun (Fuze)",
+  torpedo: "Torpedo",
+  submarine_torpedo: "Submarine Torpedo",
+  fighter: "Fighter",
+  dive_bomber: "Dive Bomber",
+  torpedo_bomber: "Torpedo Bomber",
+  asw_bomber: "ASW Bomber",
+  asw_heli: "ASW Helicopter",
+  seaplane: "Seaplane",
+  depth_charge: "Depth Charge",
+  auxiliary: "Auxiliary",
+  missile: "Missile",
+  cargo: "Cargo",
+};
+
+export function equipmentTypeDisplay(code: string): string {
+  return EQUIPMENT_TYPE_NAMES[code] ?? titleCase(code);
+}
+
+/** Stat keys present in master equipment records. */
+const STAT_NAMES: Readonly<Record<string, string>> = {
+  hp: "Health",
+  fp: "Firepower",
+  aa: "Anti-Air",
+  avi: "Aviation",
+  trp: "Torpedo",
+  asw: "ASW",
+  hit: "Accuracy",
+  eva: "Evasion",
+  rld: "Reload",
+  luck: "Luck",
+  spd: "Speed",
+  oxygen: "Oxygen",
+};
+
+export function statDisplay(code: string): string {
+  return STAT_NAMES[code] ?? code.toUpperCase();
+}

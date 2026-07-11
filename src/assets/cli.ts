@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { lookup } from "../normalization/lookup.ts";
-import type { Ship, Skill } from "../normalization/schemas.ts";
+import type { Equipment, Ship, Skill } from "../normalization/schemas.ts";
 import { AssetError } from "./errors.ts";
 import { loadCatalog } from "./loader.ts";
 import { AssetResolver } from "./resolver.ts";
@@ -13,6 +13,7 @@ Usage:
   npm run assets:lookup -- ship "Belfast"    thumbnail + painting candidates
   npm run assets:lookup -- ship 20212        by canonical id
   npm run assets:lookup -- skill 10610       skill icon candidates
+  npm run assets:lookup -- equipment 34100  equipment icon candidates
 
 No image is ever downloaded. These commands resolve URLs only.
 Game artwork is NOT covered by this project's GPL license.
@@ -40,7 +41,7 @@ export function runAssetsLookupCli(
     io.out(USAGE);
     return entity === undefined ? 2 : 0;
   }
-  if (entity !== "ship" && entity !== "skill") {
+  if (entity !== "ship" && entity !== "skill" && entity !== "equipment") {
     io.err(`unknown entity: ${entity}\n\n${USAGE}`);
     return 2;
   }
@@ -65,9 +66,9 @@ export function runAssetsLookupCli(
   }
 
   try {
-    return entity === "ship"
-      ? shipLookup(resolver, projectRoot, query, io)
-      : skillLookup(resolver, projectRoot, query, io);
+    if (entity === "ship") return shipLookup(resolver, projectRoot, query, io);
+    if (entity === "equipment") return equipmentLookup(resolver, projectRoot, query, io);
+    return skillLookup(resolver, projectRoot, query, io);
   } catch (err) {
     if (err instanceof AssetError) {
       io.err(`${err.message}\n`);
@@ -79,9 +80,9 @@ export function runAssetsLookupCli(
 }
 
 /** Reuses the existing canonical master lookup — no new matching logic here. */
-function resolveOne<T extends Ship | Skill>(
+function resolveOne<T extends Ship | Skill | Equipment>(
   projectRoot: string,
-  entity: "ship" | "skill",
+  entity: "ship" | "skill" | "equipment",
   query: string,
   label: (r: T) => string,
 ): T {
@@ -142,6 +143,26 @@ function skillLookup(
 
   io.out(`${skill.name}  [${skill.id}]\n\n`);
   const icons = resolver.skillIcons(skill.id);
+  printCandidates("Icons", icons, resolver, io);
+  printLicenseFooter(icons, resolver, io);
+  return 0;
+}
+
+function equipmentLookup(
+  resolver: AssetResolver,
+  projectRoot: string,
+  query: string,
+  io: CliIo,
+): number {
+  const item = resolveOne<Equipment>(
+    projectRoot,
+    "equipment",
+    query,
+    (e) => `${e.names.en ?? e.id} (${e.rarity.code}, ${e.type.code})`,
+  );
+
+  io.out(`${item.names.en ?? item.id}  [${item.id}]\n\n`);
+  const icons = resolver.equipmentIcons(item.id);
   printCandidates("Icons", icons, resolver, io);
   printLicenseFooter(icons, resolver, io);
   return 0;

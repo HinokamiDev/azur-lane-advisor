@@ -14,8 +14,10 @@ try {
       `  Ships:  ${c.shipsWithAnyAsset}/${c.masterShips} with any asset ` +
       `(${c.shipsWithThumbnail} thumbnail, ${c.shipsWithPainting} painting)\n` +
       `  Skills: ${c.skillsWithIcon}/${c.masterSkills} with an icon\n` +
+      `  Equipment: ${c.equipmentWithIcon}/${c.masterEquipment} with an icon\n` +
       `  Candidates: ${c.candidates} references (no images downloaded)\n` +
-      `  Not covered: ${c.shipsWithNoAsset} ships, ${c.skillsWithNoIcon} skills\n`,
+      `  Not covered: ${c.shipsWithNoAsset} ships, ${c.skillsWithNoIcon} skills, ` +
+      `${c.equipmentWithNoIcon} equipment\n`,
   );
   process.exitCode = 0;
 } catch (err) {

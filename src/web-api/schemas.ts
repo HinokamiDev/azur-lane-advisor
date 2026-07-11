@@ -121,3 +121,73 @@ export const ApiErrorBody = z.object({
   }),
 });
 export type ApiErrorBody = z.infer<typeof ApiErrorBody>;
+
+/* ---------------------------------------------------------------------------
+ * Equipment inventory — physical copies.
+ * ------------------------------------------------------------------------- */
+
+/** One owned PHYSICAL COPY. Canonical equipment id + personal values only. */
+export const ApiEquipmentCopy = z.object({
+  copyId: z.string().min(1),
+  equipmentId: z.string().min(1),
+  enhancement: z.number().int().nonnegative(),
+  addedAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+});
+export type ApiEquipmentCopy = z.infer<typeof ApiEquipmentCopy>;
+
+export const ApiInventorySummary = z.object({
+  /** A missing account file is a normal state, not an error. */
+  exists: z.boolean(),
+  /** Total physical copies owned, across all equipment. */
+  totalCopies: z.number().int().nonnegative(),
+  /** How many distinct canonical equipment items are owned at all. */
+  distinctEquipment: z.number().int().nonnegative(),
+  /** copies indexed by canonical equipment id. */
+  byEquipmentId: z.record(z.string(), z.array(ApiEquipmentCopy)),
+});
+export type ApiInventorySummary = z.infer<typeof ApiInventorySummary>;
+
+export const ApiEquipmentStat = z.object({
+  stat: z.string().min(1),
+  label: z.string().min(1),
+  base: z.number(),
+  max: z.number(),
+});
+
+export const ApiEquipmentDetail = z.object({
+  id: z.string().min(1),
+  /** Master display data, resolved live — never copied into account storage. */
+  name: z.string().min(1),
+  rarity: z.string().min(1),
+  rarityCode: z.string().min(1),
+  faction: z.string().min(1),
+  type: z.string().min(1),
+  /** The item's REAL maximum enhancement, from master data. Per-item. */
+  maxEnhancement: z.number().int().nonnegative(),
+  /** Hull types that may equip this in a main / sub slot (allow-lists). */
+  equippableMain: z.array(z.string()),
+  equippableSub: z.array(z.string()),
+  stats: z.array(ApiEquipmentStat),
+  icons: z.array(z.string().url()),
+  /** The user's physical copies of this item. */
+  copies: z.array(ApiEquipmentCopy),
+});
+export type ApiEquipmentDetail = z.infer<typeof ApiEquipmentDetail>;
+
+export const ApiAddCopiesRequest = z.object({
+  enhancement: z.number().int().nonnegative(),
+  /** How many identical copies to add at once. */
+  count: z.number().int().positive().optional(),
+});
+export type ApiAddCopiesRequest = z.infer<typeof ApiAddCopiesRequest>;
+
+export const ApiUpdateCopyRequest = z.object({
+  enhancement: z.number().int().nonnegative(),
+});
+export type ApiUpdateCopyRequest = z.infer<typeof ApiUpdateCopyRequest>;
+
+export const ApiEquipmentDetailResponse = z.object({
+  equipment: ApiEquipmentDetail,
+});
+export type ApiEquipmentDetailResponse = z.infer<typeof ApiEquipmentDetailResponse>;

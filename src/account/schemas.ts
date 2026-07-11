@@ -138,6 +138,32 @@ export const ReviewSession = z.object({
 });
 export type ReviewSession = z.infer<typeof ReviewSession>;
 
+/**
+ * ONE PHYSICAL COPY of an equipment item.
+ *
+ * Inventory is deliberately NOT "a quantity on a master record": the user owns
+ * three separate Twin 410mm guns at +10, +6 and +0, and each is its own record
+ * with its own stable `copyId`. Editing one must never touch another, and a
+ * later phase must be able to assign one exact copy to one exact ship slot.
+ *
+ * The ONLY master information stored is `equipmentId`, the canonical id. Name,
+ * rarity, faction, type, stats and icons are resolved from current master data.
+ */
+export const EquipmentCopy = z.object({
+  /** Stable, user-created identity for this physical copy. */
+  copyId: z.string().min(1),
+  /** Canonical master equipment id. */
+  equipmentId: z.string().min(1),
+  /**
+   * Enhancement level, starting at 0 (+0). The real per-item maximum comes from
+   * master `maxLevel` and is enforced in service.ts — it is NOT a fixed +10/+13.
+   */
+  enhancement: z.number().int().nonnegative(),
+  addedAt: IsoTimestamp,
+  updatedAt: IsoTimestamp,
+});
+export type EquipmentCopy = z.infer<typeof EquipmentCopy>;
+
 export const AccountDocument = z.object({
   schemaVersion: z.literal(ACCOUNT_SCHEMA_VERSION),
   createdAt: IsoTimestamp,
@@ -148,6 +174,12 @@ export const AccountDocument = z.object({
    * Finished sessions are retained — never pruned.
    */
   reviews: z.array(ReviewSession).default([]),
+  /**
+   * Additive and defaulted, exactly like `reviews`: an account file written
+   * before equipment inventory existed has no `equipment` key and still loads,
+   * at the same schemaVersion. Ship data is never touched.
+   */
+  equipment: z.array(EquipmentCopy).default([]),
 });
 export type AccountDocument = z.infer<typeof AccountDocument>;
 
@@ -161,7 +193,13 @@ export const AccountEnvelope = z.object({
 });
 
 export function emptyAccount(createdAt: string): AccountDocument {
-  return { schemaVersion: ACCOUNT_SCHEMA_VERSION, createdAt, ships: [], reviews: [] };
+  return {
+    schemaVersion: ACCOUNT_SCHEMA_VERSION,
+    createdAt,
+    ships: [],
+    reviews: [],
+    equipment: [],
+  };
 }
 
 export function skillField(skillId: string): string {

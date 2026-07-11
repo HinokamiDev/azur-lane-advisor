@@ -161,6 +161,8 @@ function lazyMaster(projectRoot: string): MasterData {
   return {
     getShip: (id) => get().getShip(id),
     searchShips: (q) => get().searchShips(q),
+    getEquipment: (id) => get().getEquipment(id),
+    allEquipment: () => get().allEquipment(),
   };
 }
 

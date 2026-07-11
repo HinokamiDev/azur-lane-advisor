@@ -1,9 +1,18 @@
 import { z } from "zod";
 
-/** Bumping this is breaking: the loader rejects any version it does not know. */
-export const ASSET_CATALOG_SCHEMA_VERSION = 1;
+/**
+ * Bumping this is breaking: the loader rejects any version it does not know.
+ * v2 added equipment icons (the catalog gained equipment.json). The catalog is
+ * generated and gitignored, so a stale v1 is simply regenerated.
+ */
+export const ASSET_CATALOG_SCHEMA_VERSION = 2;
 
-export const AssetKind = z.enum(["ship-thumbnail", "ship-painting", "skill-icon"]);
+export const AssetKind = z.enum([
+  "ship-thumbnail",
+  "ship-painting",
+  "skill-icon",
+  "equipment-icon",
+]);
 export type AssetKind = z.infer<typeof AssetKind>;
 
 export const ProviderId = z.enum(["lycoris-images", "fernando"]);
@@ -48,6 +57,13 @@ export const SkillAssets = z.object({
 });
 export type SkillAssets = z.infer<typeof SkillAssets>;
 
+/** Canonical master equipment id is the only master information stored. */
+export const EquipmentAssets = z.object({
+  equipmentId: z.string().min(1),
+  icons: z.array(AssetCandidate),
+});
+export type EquipmentAssets = z.infer<typeof EquipmentAssets>;
+
 export const ProviderInfo = z.object({
   id: ProviderId,
   name: z.string().min(1),
@@ -76,8 +92,11 @@ export const AssetCatalogManifest = z.object({
     shipsWithThumbnail: z.number().int().nonnegative(),
     shipsWithPainting: z.number().int().nonnegative(),
     skillsWithIcon: z.number().int().nonnegative(),
+    masterEquipment: z.number().int().nonnegative(),
+    equipmentWithIcon: z.number().int().nonnegative(),
     shipsWithNoAsset: z.number().int().nonnegative(),
     skillsWithNoIcon: z.number().int().nonnegative(),
+    equipmentWithNoIcon: z.number().int().nonnegative(),
     candidates: z.number().int().nonnegative(),
   }),
   /** sha256 of each generated file, for integrity checks. */
@@ -92,6 +111,7 @@ export interface AssetCatalog {
   readonly manifest: AssetCatalogManifest;
   readonly ships: readonly ShipAssets[];
   readonly skills: readonly SkillAssets[];
+  readonly equipment: readonly EquipmentAssets[];
 }
 
 export const ASSETS_DIR_REL = "data/generated/assets";
@@ -99,4 +119,5 @@ export const CATALOG_FILES = {
   manifest: "manifest.json",
   ships: "ships.json",
   skills: "skills.json",
+  equipment: "equipment.json",
 } as const;

@@ -15,6 +15,9 @@ try {
       `  With a thumbnail reference: ${r.withThumbnail}\n` +
       `  With a painting reference:  ${r.withPainting}\n` +
       `  With no image at all:       ${r.withoutImage} (these render a placeholder)\n` +
+      `Browser equipment catalog written to ${relative(projectRoot, r.equipmentPath)} (gitignored)\n` +
+      `  Equipment: ${r.equipmentCount}\n` +
+      `  With an icon reference:     ${r.equipmentWithIcon}\n` +
       `  References only — no image was downloaded.\n`,
   );
   process.exitCode = 0;

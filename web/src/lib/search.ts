@@ -22,19 +22,30 @@ export function stripWhitespace(value: string): string {
   return normalizeSearchText(value).replace(/\s+/g, "");
 }
 
-/** Everything a ship can be found by: English name, aliases, canonical id. */
-export function searchTermsFor(ship: WebShip): string[] {
-  return [ship.name, ...ship.aliases, ship.id];
+/** Anything searchable: it has a canonical id, a display name, and aliases. */
+export interface Searchable {
+  readonly id: string;
+  readonly name: string;
+  readonly aliases: readonly string[];
+}
+
+/** Everything an item can be found by: English name, aliases, canonical id. */
+export function searchTermsFor(item: Searchable): string[] {
+  return [item.name, ...item.aliases, item.id];
 }
 
 /**
  * Substring match against name / aliases / canonical id, compared both with
  * normalised whitespace and with whitespace removed entirely.
- * An empty query returns every ship, in catalog order.
+ * An empty query matches everything.
  */
-export function shipMatches(ship: WebShip, normalizedQuery: string, strippedQuery: string): boolean {
+export function itemMatches(
+  item: Searchable,
+  normalizedQuery: string,
+  strippedQuery: string,
+): boolean {
   if (normalizedQuery === "") return true;
-  return searchTermsFor(ship).some((raw) => {
+  return searchTermsFor(item).some((raw) => {
     const term = normalizeSearchText(raw);
     if (term.includes(normalizedQuery)) return true;
     // Whitespace-insensitive fallback: "bel fast" -> "belfast".
@@ -42,9 +53,14 @@ export function shipMatches(ship: WebShip, normalizedQuery: string, strippedQuer
   });
 }
 
-export function searchShips(ships: readonly WebShip[], query: string): WebShip[] {
+/** Shared by the ship catalog and the equipment catalog. */
+export function searchItems<T extends Searchable>(items: readonly T[], query: string): T[] {
   const normalized = normalizeSearchText(query);
-  if (normalized === "") return [...ships];
+  if (normalized === "") return [...items];
   const stripped = stripWhitespace(query);
-  return ships.filter((ship) => shipMatches(ship, normalized, stripped));
+  return items.filter((item) => itemMatches(item, normalized, stripped));
+}
+
+export function searchShips(ships: readonly WebShip[], query: string): WebShip[] {
+  return searchItems(ships, query);
 }

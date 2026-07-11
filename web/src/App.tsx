@@ -5,9 +5,10 @@ import { CatalogError, fetchCatalog } from "./lib/catalog.ts";
 import { ApiError, fetchAccountStatus } from "./lib/api.ts";
 import { searchShips } from "./lib/search.ts";
 import { PAGE_SIZE, remainingCount, visibleSlice } from "./lib/paging.ts";
-import { Header } from "./components/Header.tsx";
+import { Header, type View } from "./components/Header.tsx";
 import { ShipCard } from "./components/ShipCard.tsx";
 import { ShipDetailPanel } from "./components/ShipDetailPanel.tsx";
+import { EquipmentCatalog } from "./components/EquipmentCatalog.tsx";
 
 type CatalogState =
   | { status: "loading" }
@@ -21,13 +22,22 @@ type AccountState =
   | { status: "error"; message: string };
 
 export function App(): React.JSX.Element {
+  const [view, setView] = useState<View>("ships");
+  /** Equipment is mounted on first visit and then KEPT mounted, so switching
+   *  tabs never loses either catalog's search or scroll position. */
+  const [equipmentVisited, setEquipmentVisited] = useState(false);
+
   const [catalog, setCatalog] = useState<CatalogState>({ status: "loading" });
   const [account, setAccount] = useState<AccountState>({ status: "loading" });
-  const [query, setQuery] = useState("");
+
+  // One query per view, so switching tabs does not clobber the other's search.
+  const [shipQuery, setShipQuery] = useState("");
+  const [equipQuery, setEquipQuery] = useState("");
+  const [equipCounts, setEquipCounts] = useState({ results: 0, total: 0 });
+
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [openShipId, setOpenShipId] = useState<string | null>(null);
 
-  // Focus returns to the card that opened the panel.
   const cardRefs = useRef(new Map<string, HTMLButtonElement>());
 
   const loadAccount = useCallback(async () => {
@@ -40,8 +50,7 @@ export function App(): React.JSX.Element {
     } catch (err) {
       setAccount({
         status: "error",
-        message:
-          err instanceof ApiError ? err.message : "The local account API is unavailable.",
+        message: err instanceof ApiError ? err.message : "The local account API is unavailable.",
       });
     }
   }, []);
@@ -70,11 +79,11 @@ export function App(): React.JSX.Element {
   }, [loadAccount]);
 
   const allShips = catalog.status === "ready" ? catalog.ships : [];
-  const results = useMemo(() => searchShips(allShips, query), [allShips, query]);
+  const results = useMemo(() => searchShips(allShips, shipQuery), [allShips, shipQuery]);
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
-  }, [query]);
+  }, [shipQuery]);
 
   const visible = visibleSlice(results, visibleCount);
   const remaining = remainingCount(results.length, visibleCount);
@@ -88,98 +97,121 @@ export function App(): React.JSX.Element {
     if (id !== null) cardRefs.current.get(id)?.focus();
   }, [openShipId]);
 
+  const switchView = (next: View): void => {
+    if (next === "equipment") setEquipmentVisited(true);
+    setView(next);
+  };
+
+  const shipsView = view === "ships";
+
   return (
     <div className="app">
       <Header
-        query={query}
-        onQueryChange={setQuery}
-        resultCount={results.length}
-        totalCount={allShips.length}
+        view={view}
+        onViewChange={switchView}
+        query={shipsView ? shipQuery : equipQuery}
+        onQueryChange={shipsView ? setShipQuery : setEquipQuery}
+        resultCount={shipsView ? results.length : equipCounts.results}
+        totalCount={shipsView ? allShips.length : equipCounts.total}
       />
 
       <main className="main">
-        {account.status === "error" ? (
-          <p className="banner" role="alert">
-            <strong>Personal Dock unavailable.</strong> {account.message} The catalog below still
-            works.
-          </p>
-        ) : null}
+        <div hidden={!shipsView}>
+          {account.status === "error" ? (
+            <p className="banner" role="alert">
+              <strong>Personal Dock unavailable.</strong> {account.message} The catalog below still
+              works.
+            </p>
+          ) : null}
 
-        {catalog.status === "loading" ? (
-          <div className="state" role="status">
-            <div className="state__spinner" aria-hidden="true" />
-            <p className="state__title">Loading the ship catalog…</p>
-          </div>
-        ) : null}
+          {catalog.status === "loading" ? (
+            <div className="state" role="status">
+              <div className="state__spinner" aria-hidden="true" />
+              <p className="state__title">Loading the ship catalog…</p>
+            </div>
+          ) : null}
 
-        {catalog.status === "error" ? (
-          <div className="state state--error" role="alert">
-            <p className="state__title">{catalog.message}</p>
-            <p className="state__body">{catalog.hint}</p>
-          </div>
-        ) : null}
+          {catalog.status === "error" ? (
+            <div className="state state--error" role="alert">
+              <p className="state__title">{catalog.message}</p>
+              <p className="state__body">{catalog.hint}</p>
+            </div>
+          ) : null}
 
-        {catalog.status === "ready" && results.length === 0 ? (
-          <div className="state" role="status">
-            <p className="state__title">No ships match “{query.trim()}”.</p>
-            <p className="state__body">Try part of a name, an alias like “Bel”, or a canonical ID.</p>
-            <button type="button" className="button" onClick={() => setQuery("")}>
-              Clear search
-            </button>
-          </div>
-        ) : null}
-
-        {catalog.status === "ready" && results.length > 0 ? (
-          <>
-            <ul className="grid">
-              {visible.map((ship) => (
-                <li key={ship.id} className="grid__item">
-                  <ShipCard
-                    ref={(el) => {
-                      if (el) cardRefs.current.set(ship.id, el);
-                      else cardRefs.current.delete(ship.id);
-                    }}
-                    ship={ship}
-                    dock={dockFor(ship.id)}
-                    selected={openShipId === ship.id}
-                    onOpen={() => setOpenShipId(ship.id)}
-                  />
-                </li>
-              ))}
-            </ul>
-
-            {remaining > 0 ? (
-              <div className="more">
-                <button
-                  type="button"
-                  className="button button--primary"
-                  onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
-                >
-                  Load more
-                </button>
-                <p className="more__hint">
-                  Showing {visible.length.toLocaleString()} of {results.length.toLocaleString()} ·{" "}
-                  {remaining.toLocaleString()} more
-                </p>
-              </div>
-            ) : (
-              <p className="more__hint more__hint--end">
-                Showing all {results.length.toLocaleString()} ships.
+          {catalog.status === "ready" && results.length === 0 ? (
+            <div className="state" role="status">
+              <p className="state__title">No ships match “{shipQuery.trim()}”.</p>
+              <p className="state__body">
+                Try part of a name, an alias like “Bel”, or a canonical ID.
               </p>
-            )}
-          </>
+              <button type="button" className="button" onClick={() => setShipQuery("")}>
+                Clear search
+              </button>
+            </div>
+          ) : null}
+
+          {catalog.status === "ready" && results.length > 0 ? (
+            <>
+              <ul className="grid">
+                {visible.map((ship) => (
+                  <li key={ship.id} className="grid__item">
+                    <ShipCard
+                      ref={(el) => {
+                        if (el) cardRefs.current.set(ship.id, el);
+                        else cardRefs.current.delete(ship.id);
+                      }}
+                      ship={ship}
+                      dock={dockFor(ship.id)}
+                      selected={openShipId === ship.id}
+                      onOpen={() => setOpenShipId(ship.id)}
+                    />
+                  </li>
+                ))}
+              </ul>
+
+              {remaining > 0 ? (
+                <div className="more">
+                  <button
+                    type="button"
+                    className="button button--primary"
+                    onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
+                  >
+                    Load more
+                  </button>
+                  <p className="more__hint">
+                    Showing {visible.length.toLocaleString()} of {results.length.toLocaleString()} ·{" "}
+                    {remaining.toLocaleString()} more
+                  </p>
+                </div>
+              ) : (
+                <p className="more__hint more__hint--end">
+                  Showing all {results.length.toLocaleString()} ships.
+                </p>
+              )}
+            </>
+          ) : null}
+        </div>
+
+        {equipmentVisited ? (
+          <div hidden={shipsView}>
+            <EquipmentCatalog
+              query={equipQuery}
+              onQueryChange={setEquipQuery}
+              onResultCount={setEquipCounts}
+            />
+          </div>
         ) : null}
       </main>
 
       <footer className="footer">
         <p>
-          Portraits load at display time from external, community-maintained image references.
-          Nothing is downloaded or cached by this app, and provider coverage is incomplete — some
-          ships have no image.
+          Portraits and icons load at display time from external, community-maintained image
+          references. Nothing is downloaded or cached by this app, and provider coverage is
+          incomplete — some ships and items have no image.
         </p>
         <p className="footer__muted">
           Azur Lane artwork belongs to its respective rights holders and is not licensed under this
-          project’s GPL license. Personal Dock data stays on this machine.
+          project’s GPL license. Personal Dock and inventory data stay on this machine.
         </p>
       </footer>
 

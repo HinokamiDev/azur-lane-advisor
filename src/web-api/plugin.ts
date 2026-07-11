@@ -105,6 +105,48 @@ export function accountApiPlugin(projectRoot: string): Plugin {
       return;
     }
 
+    // ---- equipment inventory ----
+
+    if (path === `${API_BASE}/equipment/inventory` && method === "GET") {
+      const r = await api.inventory();
+      sendJson(res, r.status, r.body);
+      return;
+    }
+
+    // Matched BEFORE /equipment/:id so a copy id can never be read as an
+    // equipment id.
+    const copy = /^\/api\/equipment\/copies\/([^/]+)$/.exec(path);
+    if (copy) {
+      const copyId = decodeURIComponent(copy[1]!);
+      if (method === "PATCH") {
+        const r = await api.updateEquipmentCopy(copyId, await readJsonBody(req));
+        sendJson(res, r.status, r.body);
+        return;
+      }
+      if (method === "DELETE") {
+        const r = await api.removeEquipmentCopy(copyId);
+        sendJson(res, r.status, r.body);
+        return;
+      }
+    }
+
+    const copies = /^\/api\/equipment\/([^/]+)\/copies$/.exec(path);
+    if (copies && method === "POST") {
+      const r = await api.addEquipmentCopies(
+        decodeURIComponent(copies[1]!),
+        await readJsonBody(req),
+      );
+      sendJson(res, r.status, r.body);
+      return;
+    }
+
+    const equipment = /^\/api\/equipment\/([^/]+)$/.exec(path);
+    if (equipment && method === "GET") {
+      const r = await api.equipmentDetail(decodeURIComponent(equipment[1]!));
+      sendJson(res, r.status, r.body);
+      return;
+    }
+
     sendError(res, 404, "not-found", `No such endpoint: ${method} ${path}`);
   }
 

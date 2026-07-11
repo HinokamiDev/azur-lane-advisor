@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
-import { Ship, Skill } from "../normalization/schemas.ts";
+import { Equipment, Ship, Skill } from "../normalization/schemas.ts";
+import { HULL_TYPES } from "../normalization/catalogs.ts";
 import { lookup } from "../normalization/lookup.ts";
 import { MASTER_DIR_REL } from "../normalization/sync.ts";
 
@@ -27,11 +28,70 @@ export interface MasterShipView {
   readonly skills: readonly MasterSkillView[];
 }
 
+/** One stat line, at +0 and at the item's real maximum enhancement. */
+export interface MasterEquipmentStat {
+  readonly stat: string;
+  readonly base: number;
+  readonly max: number;
+}
+
+export interface MasterEquipmentView {
+  readonly id: string;
+  readonly name: string;
+  readonly aliases: readonly string[];
+  readonly rarity: string;
+  readonly faction: string;
+  readonly type: string;
+  /**
+   * The item's REAL maximum enhancement, from master `maxLevel`.
+   *
+   * This is genuinely an enhancement cap, not a tier index: for every one of the
+   * 894 equipment records that carry stats, `stats[].values.length === maxLevel + 1`
+   * (verified, zero exceptions) — one stat value per enhancement step from +0.
+   * Observed caps are 3, 6, 7, 10, 11 and 13, so NO fixed +10/+13 may be assumed.
+   */
+  readonly maxEnhancement: number;
+  /** Hull types that may equip this in a MAIN slot (allow-list of hull codes). */
+  readonly equippableMain: readonly string[];
+  /** Hull types that may equip this in a SUB slot (allow-list of hull codes). */
+  readonly equippableSub: readonly string[];
+  readonly stats: readonly MasterEquipmentStat[];
+}
+
 export interface MasterData {
   /** Null when the id is not in current master data — the caller must NOT delete the personal record. */
   getShip(shipId: string): MasterShipView | null;
   /** Reuses the project's existing lookup logic (canonical id, source id, exact name, alias). */
   searchShips(query: string): readonly MasterShipView[];
+  /** Null when the id is not in current master data — personal copies are still kept. */
+  getEquipment(equipmentId: string): MasterEquipmentView | null;
+  allEquipment(): readonly MasterEquipmentView[];
+}
+
+function hullCodes(ids: readonly number[]): string[] {
+  return ids.map((id) => HULL_TYPES[id] ?? String(id));
+}
+
+function equipmentView(e: Equipment): MasterEquipmentView {
+  return {
+    id: e.id,
+    name: e.names.en ?? e.id,
+    aliases: [...e.aliases].sort((a, b) => a.localeCompare(b)),
+    rarity: e.rarity.code,
+    faction: e.faction.code,
+    type: e.type.code,
+    maxEnhancement: e.maxLevel,
+    // `equippableMain`/`equippableSub` are ALLOW-lists of hull type ids.
+    // (`hullRestriction` is the opposite — an exclusion list, mostly ixs/ixv/ixm —
+    // and is deliberately not surfaced as compatibility.)
+    equippableMain: hullCodes(e.equippableMain),
+    equippableSub: hullCodes(e.equippableSub),
+    stats: e.stats.map((s) => ({
+      stat: s.stat,
+      base: s.values[0] ?? 0,
+      max: s.values[s.values.length - 1] ?? 0,
+    })),
+  };
 }
 
 function shipName(s: Ship): string {
@@ -69,11 +129,19 @@ export function loadMasterData(projectRoot: string): MasterData {
     throw new Error(`master data not found at ${root}. Run \`npm run data:sync\` first.`);
   }
 
+  const equipmentPath = resolve(root, "equipment.json");
+  if (!existsSync(equipmentPath)) {
+    throw new Error(`master data not found at ${root}. Run \`npm run data:sync\` first.`);
+  }
+
   const ships = z.array(Ship).parse(JSON.parse(readFileSync(shipsPath, "utf8")));
   const skills = z.array(Skill).parse(JSON.parse(readFileSync(skillsPath, "utf8")));
+  const equipment = z.array(Equipment).parse(JSON.parse(readFileSync(equipmentPath, "utf8")));
 
   const skillsById = new Map(skills.map((s) => [s.id, s]));
   const shipsById = new Map(ships.map((s) => [s.id, s]));
+  const equipmentById = new Map(equipment.map((e) => [e.id, equipmentView(e)]));
+  const equipmentSorted = [...equipmentById.values()].sort((a, b) => a.id.localeCompare(b.id));
 
   return {
     getShip(shipId) {
@@ -88,6 +156,12 @@ export function loadMasterData(projectRoot: string): MasterData {
         if (s) views.push(shipView(s, skillsById));
       }
       return views;
+    },
+    getEquipment(equipmentId) {
+      return equipmentById.get(equipmentId) ?? null;
+    },
+    allEquipment() {
+      return equipmentSorted;
     },
   };
 }

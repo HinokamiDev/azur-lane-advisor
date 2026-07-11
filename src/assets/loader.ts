@@ -7,6 +7,7 @@ import {
   AssetCatalogEnvelope,
   AssetCatalogManifest,
   CATALOG_FILES,
+  EquipmentAssets,
   ShipAssets,
   SkillAssets,
   type AssetCatalog,
@@ -86,5 +87,20 @@ export function loadCatalog(dir: string): AssetCatalog {
     );
   }
 
-  return { manifest: manifest.data, ships: ships.data, skills: skills.data };
+  const equipment = z
+    .array(EquipmentAssets)
+    .safeParse(readJson(resolve(dir, CATALOG_FILES.equipment)));
+  if (!equipment.success) {
+    throw new AssetError(
+      "malformed-catalog",
+      `${CATALOG_FILES.equipment} failed validation — ${issues(equipment.error)}`,
+    );
+  }
+
+  return {
+    manifest: manifest.data,
+    ships: ships.data,
+    skills: skills.data,
+    equipment: equipment.data,
+  };
 }

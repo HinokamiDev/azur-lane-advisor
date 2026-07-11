@@ -11,7 +11,11 @@ export type AccountErrorCode =
   | "invalid-level"
   | "invalid-date"
   | "review-already-active"
-  | "no-active-review";
+  | "no-active-review"
+  | "equipment-not-found"
+  | "equipment-copy-not-found"
+  | "invalid-enhancement"
+  | "invalid-copy-count";
 
 export class AccountError extends Error {
   readonly code: AccountErrorCode;
