@@ -77,8 +77,23 @@ arbitrarily and exits non-zero if a query returns no matches.
 
 ## Ship catalog (web UI)
 
-A **read-only** ship catalog: every ship from master data, as a searchable
-portrait grid.
+Every ship from master data, as a searchable portrait grid — and, since the
+personal Dock landed in the browser, **the place you can edit your own progress
+without the CLI**.
+
+Click (or focus and press Enter on) any card to open its detail panel: portrait,
+faction, hull, rarity, canonical ID, the ship's real skills with their true
+maximum levels, and your saved progress. From there you can **add the ship to
+your Dock, edit its level and skill levels, record the observation date, and
+confirm that nothing has changed**. Cards show an **In Dock** badge and your
+saved level once the account loads.
+
+The web UI and the CLI read and write **the same local account file**
+(`.local/account.json`, or `AZUR_LANE_ACCOUNT_PATH`) through the same account
+domain — edit in either, see it in both. Only **ship level and skill levels** are
+editable so far; **review sessions remain CLI-only**. The app stays local-first:
+no account, no sign-in, no cloud service, and the account API is bound to
+localhost and served by the same Vite process (dev *and* preview).
 
 ```
 npm run web:dev        # prepare the browser catalog, then start the dev server
@@ -100,11 +115,13 @@ you — if master data is missing it stops and tells you which command to run.
 - Both the browser catalog (`web/public/generated/`) and the build output
   (`web/dist/`) are **gitignored**.
 - Search matches English name, aliases, and canonical ID, locally and with no
-  network request.
+  network request. It is **whitespace-insensitive**, so `BEL   fast` finds
+  Belfast, as do `Belfast`, `BELFAST`, `Bel`, and `20212`.
+- If the local account API is unavailable, the **catalog still works** — only the
+  personal-Dock controls report an error.
 
-The UI is a catalog only. **Personal Dock editing remains CLI-only** — see
-[Personal Dock tracker](#personal-dock-tracker) — and the web app never reads
-your account data.
+See [Personal Dock tracker](#personal-dock-tracker) for the CLI equivalent and
+for what the stored timestamps mean.
 
 ## Asset references
 
@@ -290,6 +307,7 @@ npm run check                 # typecheck + test
 | `src/account/` | Personal Dock domain, storage, JSON adapter, CLI | yes |
 | `src/assets/` | Asset providers, catalog generation, resolver, CLI | yes |
 | `src/web-catalog/` | Browser-catalog schema + deterministic generation (Node) | yes |
+| `src/web-api/` | Local account API (Vite middleware over the account domain) | yes |
 | `web/` | React + Vite ship-catalog UI | yes |
 | `web/public/generated/`, `web/dist/` | Generated browser catalog + build output | **no** (gitignored) |
 | `src/data-sources/` | Bootstrap + audit + source config | yes |

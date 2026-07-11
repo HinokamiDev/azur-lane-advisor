@@ -22,5 +22,12 @@
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.d.ts", "../src/web-catalog/**/*.ts", "vite.config.ts"]
+  "//": "vite.config.ts is NOT here: it imports node:* and is typechecked by the root (Node) tsconfig instead, so browser DOM types and Node types stay separated.",
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "src/**/*.d.ts",
+    "../src/web-catalog/schemas.ts",
+    "../src/web-api/schemas.ts"
+  ]
 }

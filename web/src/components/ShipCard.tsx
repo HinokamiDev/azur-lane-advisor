@@ -1,29 +1,11 @@
-import { useMemo, useState } from "react";
+import { forwardRef, useMemo } from "react";
 import type { WebShip } from "../../../src/web-catalog/schemas.ts";
+import type { ApiDockSummaryShip } from "../../../src/web-api/schemas.ts";
 import { imageCandidates } from "../lib/image-candidates.ts";
-
-/**
- * Walks the candidate list one URL at a time. Only ever one request is in
- * flight per card — we never fire every candidate at once. When a candidate
- * fails we advance; when all have failed we show the generated placeholder
- * rather than the browser's broken-image icon.
- */
-function useImageFallback(candidates: readonly string[]): {
-  src: string | undefined;
-  onError: () => void;
-  exhausted: boolean;
-} {
-  const [index, setIndex] = useState(0);
-  const exhausted = index >= candidates.length;
-  return {
-    src: exhausted ? undefined : candidates[index],
-    onError: () => setIndex((i) => i + 1),
-    exhausted,
-  };
-}
+import { FallbackImage } from "./FallbackImage.tsx";
 
 /** Inline SVG, generated locally — no request, no bundled image file. */
-function Placeholder({ name }: { name: string }): React.JSX.Element {
+export function PortraitPlaceholder({ name }: { name: string }): React.JSX.Element {
   const initials = name
     .split(/\s+/)
     .slice(0, 2)
@@ -44,35 +26,52 @@ function Placeholder({ name }: { name: string }): React.JSX.Element {
   );
 }
 
-export function ShipCard({ ship }: { ship: WebShip }): React.JSX.Element {
+export const ShipCard = forwardRef<
+  HTMLButtonElement,
+  {
+    ship: WebShip;
+    /** Personal Dock state, from the account API. Never from the public catalog. */
+    dock: ApiDockSummaryShip | null;
+    selected: boolean;
+    onOpen: () => void;
+  }
+>(function ShipCard({ ship, dock, selected, onOpen }, ref) {
   const candidates = useMemo(() => imageCandidates(ship), [ship]);
-  const { src, onError, exhausted } = useImageFallback(candidates);
+  const owned = dock !== null;
 
   return (
-    <article className="card" data-rarity={ship.rarityCode}>
-      <div className="card__portrait portrait">
-        {src === undefined ? (
-          <Placeholder name={ship.name} />
-        ) : (
-          <img
-            // Re-mounting on src change keeps the failure chain honest.
-            key={src}
-            className="portrait__img"
-            src={src}
-            alt={`Portrait of ${ship.name}`}
-            loading="lazy"
-            decoding="async"
-            onError={onError}
-          />
-        )}
+    <button
+      ref={ref}
+      type="button"
+      className="card"
+      data-rarity={ship.rarityCode}
+      data-owned={owned ? "true" : undefined}
+      aria-expanded={selected}
+      aria-label={`${ship.name}, ${ship.rarity} ${ship.hull}${owned ? ", in your Dock" : ""}. Open details.`}
+      onClick={onOpen}
+    >
+      <span className="card__portrait portrait">
+        <FallbackImage
+          candidates={candidates}
+          alt=""
+          className="portrait__img"
+          fallback={<PortraitPlaceholder name={ship.name} />}
+        />
         <span className="card__rarity">{ship.rarity}</span>
-      </div>
 
-      <div className="card__body">
-        <h2 className="card__name" title={ship.name}>
+        {owned ? (
+          <span className="card__dock">
+            <span className="card__dock-flag">In Dock</span>
+            {dock.level !== null ? <span className="card__dock-level">Lv {dock.level}</span> : null}
+          </span>
+        ) : null}
+      </span>
+
+      <span className="card__body">
+        <span className="card__name" title={ship.name}>
           {ship.name}
-        </h2>
-        <p className="card__meta">
+        </span>
+        <span className="card__meta">
           <span className="card__hull">{ship.hull}</span>
           <span className="card__dot" aria-hidden="true">
             ·
@@ -80,16 +79,12 @@ export function ShipCard({ ship }: { ship: WebShip }): React.JSX.Element {
           <span className="card__faction" title={ship.faction}>
             {ship.faction}
           </span>
-        </p>
-        <p className="card__id">
+        </span>
+        <span className="card__id">
           <span className="sr-only">Canonical ID </span>
           {ship.id}
-        </p>
-      </div>
-
-      {exhausted && candidates.length > 0 ? (
-        <span className="sr-only">All image references for {ship.name} failed to load.</span>
-      ) : null}
-    </article>
+        </span>
+      </span>
+    </button>
   );
-}
+});

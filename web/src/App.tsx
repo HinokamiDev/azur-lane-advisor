@@ -1,53 +1,92 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { WebShip } from "../../src/web-catalog/schemas.ts";
+import type { ApiDockSummaryShip } from "../../src/web-api/schemas.ts";
 import { CatalogError, fetchCatalog } from "./lib/catalog.ts";
+import { ApiError, fetchAccountStatus } from "./lib/api.ts";
 import { searchShips } from "./lib/search.ts";
 import { PAGE_SIZE, remainingCount, visibleSlice } from "./lib/paging.ts";
 import { Header } from "./components/Header.tsx";
 import { ShipCard } from "./components/ShipCard.tsx";
+import { ShipDetailPanel } from "./components/ShipDetailPanel.tsx";
 
-type LoadState =
+type CatalogState =
   | { status: "loading" }
   | { status: "ready"; ships: WebShip[] }
   | { status: "error"; message: string; hint: string };
 
+/** The account API failing must never take the public catalog down with it. */
+type AccountState =
+  | { status: "loading" }
+  | { status: "ready"; byShipId: Map<string, ApiDockSummaryShip> }
+  | { status: "error"; message: string };
+
 export function App(): React.JSX.Element {
-  const [state, setState] = useState<LoadState>({ status: "loading" });
+  const [catalog, setCatalog] = useState<CatalogState>({ status: "loading" });
+  const [account, setAccount] = useState<AccountState>({ status: "loading" });
   const [query, setQuery] = useState("");
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [openShipId, setOpenShipId] = useState<string | null>(null);
+
+  // Focus returns to the card that opened the panel.
+  const cardRefs = useRef(new Map<string, HTMLButtonElement>());
+
+  const loadAccount = useCallback(async () => {
+    try {
+      const status = await fetchAccountStatus();
+      setAccount({
+        status: "ready",
+        byShipId: new Map(status.ships.map((s) => [s.shipId, s])),
+      });
+    } catch (err) {
+      setAccount({
+        status: "error",
+        message:
+          err instanceof ApiError ? err.message : "The local account API is unavailable.",
+      });
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     fetchCatalog()
-      .then((catalog) => {
-        if (!cancelled) setState({ status: "ready", ships: catalog.ships });
+      .then((c) => {
+        if (!cancelled) setCatalog({ status: "ready", ships: c.ships });
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        const message =
-          err instanceof CatalogError ? err.message : "Could not load the ship catalog.";
-        const hint =
-          err instanceof CatalogError
-            ? err.hint
-            : "Run `npm run web:prepare` to generate it, then reload.";
-        setState({ status: "error", message, hint });
+        setCatalog({
+          status: "error",
+          message: err instanceof CatalogError ? err.message : "Could not load the ship catalog.",
+          hint:
+            err instanceof CatalogError
+              ? err.hint
+              : "Run `npm run web:prepare` to generate it, then reload.",
+        });
       });
+    void loadAccount();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadAccount]);
 
-  const allShips = state.status === "ready" ? state.ships : [];
-
+  const allShips = catalog.status === "ready" ? catalog.ships : [];
   const results = useMemo(() => searchShips(allShips, query), [allShips, query]);
 
-  // A new search always starts from the first page again.
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
   }, [query]);
 
   const visible = visibleSlice(results, visibleCount);
   const remaining = remainingCount(results.length, visibleCount);
+
+  const dockFor = (shipId: string): ApiDockSummaryShip | null =>
+    account.status === "ready" ? (account.byShipId.get(shipId) ?? null) : null;
+
+  const closePanel = useCallback(() => {
+    const id = openShipId;
+    setOpenShipId(null);
+    if (id !== null) cardRefs.current.get(id)?.focus();
+  }, [openShipId]);
 
   return (
     <div className="app">
@@ -59,21 +98,28 @@ export function App(): React.JSX.Element {
       />
 
       <main className="main">
-        {state.status === "loading" ? (
+        {account.status === "error" ? (
+          <p className="banner" role="alert">
+            <strong>Personal Dock unavailable.</strong> {account.message} The catalog below still
+            works.
+          </p>
+        ) : null}
+
+        {catalog.status === "loading" ? (
           <div className="state" role="status">
             <div className="state__spinner" aria-hidden="true" />
             <p className="state__title">Loading the ship catalog…</p>
           </div>
         ) : null}
 
-        {state.status === "error" ? (
+        {catalog.status === "error" ? (
           <div className="state state--error" role="alert">
-            <p className="state__title">{state.message}</p>
-            <p className="state__body">{state.hint}</p>
+            <p className="state__title">{catalog.message}</p>
+            <p className="state__body">{catalog.hint}</p>
           </div>
         ) : null}
 
-        {state.status === "ready" && results.length === 0 ? (
+        {catalog.status === "ready" && results.length === 0 ? (
           <div className="state" role="status">
             <p className="state__title">No ships match “{query.trim()}”.</p>
             <p className="state__body">Try part of a name, an alias like “Bel”, or a canonical ID.</p>
@@ -83,12 +129,21 @@ export function App(): React.JSX.Element {
           </div>
         ) : null}
 
-        {state.status === "ready" && results.length > 0 ? (
+        {catalog.status === "ready" && results.length > 0 ? (
           <>
             <ul className="grid">
               {visible.map((ship) => (
                 <li key={ship.id} className="grid__item">
-                  <ShipCard ship={ship} />
+                  <ShipCard
+                    ref={(el) => {
+                      if (el) cardRefs.current.set(ship.id, el);
+                      else cardRefs.current.delete(ship.id);
+                    }}
+                    ship={ship}
+                    dock={dockFor(ship.id)}
+                    selected={openShipId === ship.id}
+                    onOpen={() => setOpenShipId(ship.id)}
+                  />
                 </li>
               ))}
             </ul>
@@ -124,9 +179,13 @@ export function App(): React.JSX.Element {
         </p>
         <p className="footer__muted">
           Azur Lane artwork belongs to its respective rights holders and is not licensed under this
-          project’s GPL license.
+          project’s GPL license. Personal Dock data stays on this machine.
         </p>
       </footer>
+
+      {openShipId !== null ? (
+        <ShipDetailPanel shipId={openShipId} onClose={closePanel} onDockChanged={loadAccount} />
+      ) : null}
     </div>
   );
 }

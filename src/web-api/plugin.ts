@@ -1,0 +1,120 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Plugin } from "vite";
+import { AccountError } from "../account/errors.ts";
+import { AccountApi, clientMessage, statusForError } from "./handlers.ts";
+import { API_BASE } from "./schemas.ts";
+
+/** Small cap: these bodies are a level and a handful of skill levels. */
+const MAX_BODY_BYTES = 64 * 1024;
+
+type Next = (err?: unknown) => void;
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  const payload = JSON.stringify(body);
+  res.statusCode = status;
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  // Personal data must never be cached by the browser or an intermediary.
+  res.setHeader("Cache-Control", "no-store");
+  // Deliberately NO Access-Control-Allow-Origin: this API is same-origin only.
+  res.end(payload);
+}
+
+function sendError(res: ServerResponse, status: number, code: string, message: string): void {
+  sendJson(res, status, { error: { code, message } });
+}
+
+/** Read a JSON body, rejecting anything oversized or malformed. */
+async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+
+  for await (const chunk of req) {
+    const buf = chunk as Buffer;
+    size += buf.length;
+    if (size > MAX_BODY_BYTES) {
+      throw new AccountError("invalid-level", "Request body is too large.");
+    }
+    chunks.push(buf);
+  }
+
+  const raw = Buffer.concat(chunks).toString("utf8").trim();
+  if (raw === "") return {};
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    throw new AccountError("invalid-level", "Request body is not valid JSON.");
+  }
+}
+
+/**
+ * Same-origin local account API, served by the existing Vite process in both
+ * `vite dev` and `vite preview`. No extra server dependency, no second terminal.
+ *
+ * It adapts HTTP onto the existing account domain and never reimplements it.
+ */
+export function accountApiPlugin(projectRoot: string): Plugin {
+  const api = new AccountApi(projectRoot);
+
+  const middleware = (req: IncomingMessage, res: ServerResponse, next: Next): void => {
+    const url = req.url ?? "";
+    const path = url.split("?")[0] ?? "";
+    if (!path.startsWith(`${API_BASE}/`)) {
+      next();
+      return;
+    }
+
+    void handle(req, res, path).catch((err: unknown) => {
+      if (err instanceof AccountError) {
+        sendError(res, statusForError(err.code), err.code, clientMessage(err));
+        return;
+      }
+      // Never leak a stack trace or filesystem contents to the browser.
+      // eslint-disable-next-line no-console
+      console.error("[account-api]", err);
+      sendError(res, 500, "internal", "The local account API failed. See the terminal for details.");
+    });
+  };
+
+  async function handle(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+    const method = req.method ?? "GET";
+
+    if (path === `${API_BASE}/account` && method === "GET") {
+      const r = await api.accountStatus();
+      sendJson(res, r.status, r.body);
+      return;
+    }
+
+    const detail = /^\/api\/ships\/([^/]+)$/.exec(path);
+    if (detail && method === "GET") {
+      const r = await api.shipDetail(decodeURIComponent(detail[1]!));
+      sendJson(res, r.status, r.body);
+      return;
+    }
+
+    const progress = /^\/api\/ships\/([^/]+)\/progress$/.exec(path);
+    if (progress && method === "POST") {
+      const r = await api.saveProgress(decodeURIComponent(progress[1]!), await readJsonBody(req));
+      sendJson(res, r.status, r.body);
+      return;
+    }
+
+    const confirm = /^\/api\/ships\/([^/]+)\/confirm$/.exec(path);
+    if (confirm && method === "POST") {
+      const r = await api.confirm(decodeURIComponent(confirm[1]!), await readJsonBody(req));
+      sendJson(res, r.status, r.body);
+      return;
+    }
+
+    sendError(res, 404, "not-found", `No such endpoint: ${method} ${path}`);
+  }
+
+  return {
+    name: "azur-lane-advisor:account-api",
+    configureServer(server) {
+      server.middlewares.use(middleware);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(middleware);
+    },
+  };
+}
