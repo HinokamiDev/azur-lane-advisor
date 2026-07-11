@@ -50,6 +50,17 @@ permitted.
 Its README states it is an unofficial, non-commercial, community-maintained
 fan project, not affiliated with Manjuu, Yongshi, or Yostar.
 
+> **The GPL covers the package, not the artwork it links to.** Ship data from
+> this package contains image URLs pointing at
+> <https://github.com/iujab/azurlane-images>, a **separate** repository that is
+> not a dependency of this project, is not cloned by it, and is not listed in
+> `data/manifests/upstream-sources.json`. That repository has **no license
+> file** on its default branch (`LICENSE`, `LICENSE.md`, `LICENSE.txt`, and
+> `COPYING` all return HTTP 404). **No license grant has been identified for
+> those images, and the GPL-3.0 of `@lycoristech/azurapi` does not extend to
+> them.** We do not fetch, cache, or redistribute them. See
+> [`docs/asset-capability-audit.md`](docs/asset-capability-audit.md).
+
 **`zod`** — Copyright (c) 2025 Colin McDonnell. Used for schema validation
 throughout `src/`.
 

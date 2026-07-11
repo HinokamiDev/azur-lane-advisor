@@ -121,6 +121,7 @@ icons, and other assets are **not** relicensed under GPL by this project.
 - [`docs/data-source-audit.md`](docs/data-source-audit.md) — generated audit.
 - [`docs/master-data.md`](docs/master-data.md) — schemas, canonical-ID policy, provenance, reports.
 - [`docs/source-precedence.md`](docs/source-precedence.md) — per-field source precedence.
+- [`docs/asset-capability-audit.md`](docs/asset-capability-audit.md) — what the project knows about images (audit only; no assets are fetched).
 
 ## Current limitations
 

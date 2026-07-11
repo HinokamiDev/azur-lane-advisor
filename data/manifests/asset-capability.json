@@ -1,0 +1,753 @@
+{
+  "auditSchemaVersion": 1,
+  "note": "Factual audit of asset references already present in normalized master data and the pinned upstream sources. No asset is downloaded, cached, or redistributed by this project. Deliberately contains no generation timestamp so that identical inputs produce an identical file.",
+  "sourcePins": {
+    "azurLaneToolsCommit": "4cca5c2437007b62d30a6235fcfc0c0203231378",
+    "fernandoCommit": "27cf9a5f549b1ed48bc321bea6681d91802e945b",
+    "lycorisPackageVersion": "0.1.0",
+    "lycorisSourceCommit": "460e24042172563425a228d0792ee641962bacee",
+    "masterSchemaVersion": 1,
+    "mrlarCommit": "2279d10bef48a95de88f7b918d59b8df0bd3275f"
+  },
+  "entityCounts": {
+    "augments": 248,
+    "equipment": 928,
+    "ships": 877,
+    "skills": 3103
+  },
+  "keyFinding": "Normalized master data contains ZERO image URLs and ZERO repository-relative image paths. Every asset reference in master data is an asset IDENTIFIER (MrLar-derived). All complete remote URLs live only in upstream sources (Lycoris and Fernando), which master data does not currently carry.",
+  "assetFamilies": [
+    {
+      "family": "ship-icon-identifier",
+      "description": "MrLar asset base name for a ship's default art. Not an image; the join key used by Lycoris painting filenames.",
+      "normalizedEntity": "ship",
+      "normalizedField": "iconRef",
+      "upstreamSource": "mrlar-azur-lane-data",
+      "upstreamPath": "data/ships.json",
+      "upstreamField": "icon",
+      "referenceFormat": "asset-identifier",
+      "exampleValue": "beierfasite",
+      "totalRecords": 877,
+      "recordsWithUsableReference": 877,
+      "coveragePercent": 100.0,
+      "uniqueReferences": 877,
+      "duplicateReferences": 0,
+      "malformedReferences": 0,
+      "unmappableReferences": 0,
+      "multipleProvidersDescribeSameAsset": true,
+      "notes": "1:1 with ships. Lycoris painting URLs are literally 'paintings/{iconRef}.webp', making iconRef the cross-provider join key for default ship art."
+    },
+    {
+      "family": "ship-thumbnail",
+      "description": "Square ship-list thumbnail / shipyard icon.",
+      "normalizedEntity": null,
+      "normalizedField": null,
+      "upstreamSource": "lycoris-package",
+      "upstreamPath": "data/ships.json",
+      "upstreamField": "thumbnail",
+      "referenceFormat": "complete-remote-url",
+      "exampleValue": "https://raw.githubusercontent.com/iujab/azurlane-images/main/thumbnails/20212.png",
+      "totalRecords": 877,
+      "recordsWithUsableReference": 752,
+      "coveragePercent": 85.7,
+      "uniqueReferences": 752,
+      "duplicateReferences": 0,
+      "malformedReferences": 0,
+      "unmappableReferences": 0,
+      "multipleProvidersDescribeSameAsset": true,
+      "notes": "NOT present in master data. Lycoris covers 752 of 877 master ships. Keyed directly by canonical ship id (gid), so the join is trivial. Fernando's per-skin 'icon'/'qicon'/'shipyard' fields describe the same visual family."
+    },
+    {
+      "family": "ship-painting",
+      "description": "Large ship portrait / painting (default skin art).",
+      "normalizedEntity": null,
+      "normalizedField": null,
+      "upstreamSource": "lycoris-package",
+      "upstreamPath": "data/ships.json",
+      "upstreamField": "skins[].image, skins[].images.default, skins[].images.censored",
+      "referenceFormat": "complete-remote-url",
+      "exampleValue": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite.webp",
+      "totalRecords": 877,
+      "recordsWithUsableReference": 752,
+      "coveragePercent": 85.7,
+      "uniqueReferences": 2189,
+      "duplicateReferences": 0,
+      "malformedReferences": 0,
+      "unmappableReferences": 0,
+      "multipleProvidersDescribeSameAsset": true,
+      "notes": "NOT present in master data. 2189 unique painting URLs across 752 ships, WebP. Fernando's skin 'painting' field describes the same artwork as PNG. Lycoris 'images.censored' currently equals 'images.default' in observed records."
+    },
+    {
+      "family": "ship-skin",
+      "description": "Per-skin artwork set: painting, banner, chibi, icon, qicon, shipyard, background.",
+      "normalizedEntity": "ship",
+      "normalizedField": "skinIds",
+      "upstreamSource": "mrlar-azur-lane-data",
+      "upstreamPath": "data/ships.json",
+      "upstreamField": "skins",
+      "referenceFormat": "asset-identifier",
+      "exampleValue": "202121",
+      "totalRecords": 877,
+      "recordsWithUsableReference": 701,
+      "coveragePercent": 79.9,
+      "uniqueReferences": 1543,
+      "duplicateReferences": 0,
+      "malformedReferences": 0,
+      "unmappableReferences": 0,
+      "multipleProvidersDescribeSameAsset": true,
+      "notes": "Master stores skin IDs only, no images. All 1543 referenced skin ids resolve in MrLar data/skins.json; 1286 (83.3%) also resolve in Fernando skin.json. CRITICAL: master skinIds systematically EXCLUDE the default skin — 0 of 750 default skin ids (gid*10) appear in any ship's skinIds. Default art must be resolved via ship.iconRef, Lycoris, or Fernando, never via skinIds.",
+      "urlProviders": [
+        {
+          "source": "fernando-azur-lane",
+          "path": "skin.json / ship_skin.json",
+          "referenceFormat": "complete-remote-url",
+          "skinsWithUrls": 2036,
+          "shipGidsCovered": 750,
+          "shipCoveragePercent": 85.5,
+          "perFieldUrlCounts": {
+            "background": 1053,
+            "banner": 2036,
+            "chibi": 2036,
+            "icon": 2036,
+            "painting": 2036,
+            "painting_n": 904,
+            "qicon": 2036,
+            "shipyard": 2036
+          }
+        },
+        {
+          "source": "lycoris-package",
+          "path": "data/ships.json",
+          "referenceFormat": "complete-remote-url",
+          "skinImageUrls": 2189,
+          "shipsCovered": 752,
+          "shipCoveragePercent": 85.7
+        }
+      ]
+    },
+    {
+      "family": "skill-icon",
+      "description": "Skill icon.",
+      "normalizedEntity": "skill",
+      "normalizedField": "iconRef",
+      "upstreamSource": "mrlar-azur-lane-data",
+      "upstreamPath": "data/skills.json",
+      "upstreamField": "icon",
+      "referenceFormat": "asset-identifier",
+      "exampleValue": "10010",
+      "totalRecords": 3103,
+      "recordsWithUsableReference": 2764,
+      "coveragePercent": 89.1,
+      "uniqueReferences": 2017,
+      "duplicateReferences": 747,
+      "malformedReferences": 0,
+      "unmappableReferences": 0,
+      "multipleProvidersDescribeSameAsset": true,
+      "referenceKinds": {
+        "namespacedString": 279,
+        "null": 339,
+        "number": 2485
+      },
+      "notes": "Mixed-type field. 2485 plain numeric ids, 279 NAMESPACED strings of the form 'augments/10820' (skill icon lives in the augment icon space), 339 null. Heavy legitimate reuse: icon '20000' is shared by 108 skills. Fernando skill_icon.json provides URLs keyed by canonical SKILL ID (not by iconRef), covering 2134 of 3103 skills (68.8%).",
+      "urlProviders": [
+        {
+          "source": "fernando-azur-lane",
+          "path": "skill_icon.json",
+          "referenceFormat": "complete-remote-url",
+          "entries": 2134,
+          "skillsCovered": 2134,
+          "coveragePercent": 68.8
+        }
+      ]
+    },
+    {
+      "family": "equipment-icon",
+      "description": "Equipment icon.",
+      "normalizedEntity": "equipment",
+      "normalizedField": "iconRef",
+      "upstreamSource": "mrlar-azur-lane-data",
+      "upstreamPath": "data/equipments.json",
+      "upstreamField": "icon",
+      "referenceFormat": "asset-identifier",
+      "exampleValue": "1000",
+      "totalRecords": 928,
+      "recordsWithUsableReference": 928,
+      "coveragePercent": 100.0,
+      "uniqueReferences": 574,
+      "duplicateReferences": 354,
+      "malformedReferences": 0,
+      "unmappableReferences": 0,
+      "multipleProvidersDescribeSameAsset": true,
+      "notes": "iconRef is 100% populated but only 574 distinct — equipment tiers/rarities of the same gun legitimately share one icon (e.g. iconRef '14000' shared by 4 records). Fernando equipment_icon.json provides URLs keyed by canonical EQUIPMENT ID, covering 848 of 928 (91.4%).",
+      "urlProviders": [
+        {
+          "source": "fernando-azur-lane",
+          "path": "equipment_icon.json",
+          "referenceFormat": "complete-remote-url",
+          "entries": 849,
+          "equipmentCovered": 848,
+          "coveragePercent": 91.4
+        }
+      ]
+    },
+    {
+      "family": "augment-icon",
+      "description": "Augment module icon.",
+      "normalizedEntity": "augment",
+      "normalizedField": "iconRef",
+      "upstreamSource": "mrlar-azur-lane-data",
+      "upstreamPath": "data/augments.json",
+      "upstreamField": "icon",
+      "referenceFormat": "asset-identifier",
+      "exampleValue": "10000",
+      "totalRecords": 248,
+      "recordsWithUsableReference": 248,
+      "coveragePercent": 100.0,
+      "uniqueReferences": 236,
+      "duplicateReferences": 12,
+      "malformedReferences": 0,
+      "unmappableReferences": 248,
+      "multipleProvidersDescribeSameAsset": false,
+      "notes": "GAP. iconRef is 100% populated, but NO source in this project maps an augment icon identifier to an image. Fernando has no augment icon file; Lycoris exposes no augment images. Every augment icon reference is currently unresolvable to an actual image.",
+      "urlProviders": []
+    },
+    {
+      "family": "faction-icon",
+      "description": "Faction / nationality icon.",
+      "normalizedEntity": "ship",
+      "normalizedField": "faction.id",
+      "upstreamSource": "fernando-azur-lane",
+      "upstreamPath": "nationality_icon.json",
+      "upstreamField": "(map: faction id -> url)",
+      "referenceFormat": "complete-remote-url",
+      "exampleValue": "https://raw.githubusercontent.com/Fernando2603/AzurLane/main/images/nationality/2.png",
+      "totalRecords": 29,
+      "recordsWithUsableReference": 22,
+      "coveragePercent": 75.9,
+      "uniqueReferences": 25,
+      "duplicateReferences": 0,
+      "malformedReferences": 0,
+      "unmappableReferences": 0,
+      "multipleProvidersDescribeSameAsset": false,
+      "notes": "Counted over the 29 distinct faction ids present in master ships. Uncovered faction ids: 11 (kingdom_of_tulipa), 12 (liga_de_pedreria), 111 (to_love_ru), 112 (black_rock_shooter), 113 (yumia), 114 (danmachi), 115 (date_a_live) — newer factions and collaborations. By ship, coverage is 853/877 (97.3%). Master data stores no faction icon reference; the join is faction.id -> Fernando map key."
+    },
+    {
+      "family": "hulltype-icon",
+      "description": "Hull-type icon, plus tech/title/label variants.",
+      "normalizedEntity": "ship",
+      "normalizedField": "hullType.id",
+      "upstreamSource": "fernando-azur-lane",
+      "upstreamPath": "hulltype.json",
+      "upstreamField": "icon, tech, title, label",
+      "referenceFormat": "complete-remote-url",
+      "exampleValue": "https://raw.githubusercontent.com/Fernando2603/AzurLane/main/images/type/1.png",
+      "totalRecords": 17,
+      "recordsWithUsableReference": 17,
+      "coveragePercent": 100.0,
+      "uniqueReferences": 19,
+      "duplicateReferences": 0,
+      "malformedReferences": 0,
+      "unmappableReferences": 0,
+      "multipleProvidersDescribeSameAsset": false,
+      "notes": "All 17 distinct hull ids used by master ships are covered (877/877 ships). Master data stores no hull icon reference; the join is hullType.id -> Fernando map key."
+    },
+    {
+      "family": "rarity-icon",
+      "description": "Rarity frame / background icon.",
+      "normalizedEntity": "ship",
+      "normalizedField": "rarity.id",
+      "upstreamSource": null,
+      "upstreamPath": null,
+      "upstreamField": null,
+      "referenceFormat": "missing",
+      "exampleValue": null,
+      "totalRecords": 5,
+      "recordsWithUsableReference": 0,
+      "coveragePercent": 0.0,
+      "uniqueReferences": 0,
+      "duplicateReferences": 0,
+      "malformedReferences": 0,
+      "unmappableReferences": 0,
+      "multipleProvidersDescribeSameAsset": false,
+      "notes": "GAP. No rarity icon file exists in ANY source currently used by this project. Rarity is available only as a code/id (common_t2, rare, elite, super_rare, ultra_rare)."
+    },
+    {
+      "family": "stat-attribute-icon",
+      "description": "Stat / attribute icons (health, firepower, torpedo, ...) at several sizes.",
+      "normalizedEntity": null,
+      "normalizedField": null,
+      "upstreamSource": "fernando-azur-lane",
+      "upstreamPath": "attribute.json",
+      "upstreamField": "icon, iconbox, icon128, icon64, icon32",
+      "referenceFormat": "complete-remote-url",
+      "exampleValue": "https://raw.githubusercontent.com/Fernando2603/AzurLane/main/images/attribute/health.png",
+      "totalRecords": 16,
+      "recordsWithUsableReference": 16,
+      "coveragePercent": 100.0,
+      "uniqueReferences": 16,
+      "duplicateReferences": 0,
+      "malformedReferences": 0,
+      "unmappableReferences": 0,
+      "multipleProvidersDescribeSameAsset": false,
+      "notes": "Not requested as a core family, recorded because it exists. Keyed by stat name, matching the stat keys used in master StatBlock."
+    }
+  ],
+  "referenceFormatSummary": {
+    "asset-identifier": [
+      "ship-icon-identifier",
+      "ship-skin",
+      "skill-icon",
+      "equipment-icon",
+      "augment-icon"
+    ],
+    "complete-remote-url": [
+      "ship-thumbnail",
+      "ship-painting",
+      "faction-icon",
+      "hulltype-icon",
+      "stat-attribute-icon"
+    ],
+    "missing": [
+      "rarity-icon"
+    ],
+    "repository-relative-path": []
+  },
+  "crossProviderObservations": [
+    {
+      "observation": "MrLar and Fernando share one skin ID space.",
+      "detail": "1286 skin ids appear in both MrLar data/skins.json (1543 entries) and Fernando skin.json (2036 entries). For all 1286, the skin name is identical (100% agreement, 0 disagreements). The id spaces are the same, not merely similar."
+    },
+    {
+      "observation": "MrLar ship.skins omits the default skin.",
+      "detail": "0 of 750 default skin ids (gid*10) are referenced by any master ship's skinIds, though all 750 exist in Fernando. Any future resolver must not assume skinIds contains the default art."
+    },
+    {
+      "observation": "MrLar ship.iconRef is the join key to Lycoris paintings.",
+      "detail": "Lycoris painting URLs take the form 'paintings/{ship.iconRef}.webp' (Belfast: iconRef 'beierfasite' -> beierfasite.webp). Lycoris thumbnails are keyed by canonical ship id ('thumbnails/20212.png'). Both joins are already available in master data."
+    },
+    {
+      "observation": "Lycoris and Fernando describe the same artwork in different formats.",
+      "detail": "Lycoris serves paintings as WebP (2189 URLs); Fernando serves the same paintings as PNG plus banner/chibi/icon/qicon/shipyard variants. They are redundant providers for ship art, complementary for skin variants."
+    },
+    {
+      "observation": "Equipment/skill icon URLs are keyed by entity id, not by iconRef.",
+      "detail": "Fernando equipment_icon.json and skill_icon.json map canonical entity ids to URLs. The MrLar iconRef stored in master is a different (shared, deduplicated) asset-id space and is NOT the key into Fernando's URL maps."
+    },
+    {
+      "observation": "AzurLaneTools raw EN provides no usable image references.",
+      "detail": "The EN files in scope contain no image URLs for these families. ship_data_statistics.json does expose a 'skin_id' field, which could supply the default skin id that MrLar omits, but this was not otherwise inspected as an asset provider."
+    }
+  ],
+  "providerCandidates": [
+    {
+      "id": "fernando-remote-urls",
+      "name": "Fernando2603/AzurLane raw GitHub image URLs",
+      "supportedFamilies": [
+        "ship-skin",
+        "ship-painting",
+        "ship-thumbnail",
+        "skill-icon",
+        "equipment-icon",
+        "faction-icon",
+        "hulltype-icon",
+        "stat-attribute-icon"
+      ],
+      "unsupportedFamilies": [
+        "augment-icon",
+        "rarity-icon"
+      ],
+      "referenceFormat": "complete-remote-url",
+      "host": "raw.githubusercontent.com",
+      "observedCoverage": "Broadest by family: equipment 91.4%, skills 68.8%, ship skins 85.5% of ships / 2036 skins with 6 asset variants each, hull 100%, faction 97.3% of ships.",
+      "strengths": [
+        "Covers the most asset families of any single provider, including equipment, skill, faction and hull-type icons that Lycoris does not serve.",
+        "Rich per-skin variants (painting, banner, chibi, icon, qicon, shipyard).",
+        "URLs are already complete and keyed by ids already present in master data.",
+        "All representative probes returned HTTP 200 with correct image content types."
+      ],
+      "weaknesses": [
+        "No license (see licensing).",
+        "Serves the largest files (a single skin painting probed at ~840 KB).",
+        "raw.githubusercontent.com is not a CDN designed for hotlinking and is subject to rate limits.",
+        "No augment or rarity icons.",
+        "This source is marked non-required in src/data-sources/config.ts, so it may be absent."
+      ],
+      "licensingStatus": "license-not-found",
+      "licensingNote": "THIRD_PARTY_NOTICES.md records Fernando2603/AzurLane as having NO identifiable license. This project makes no claim that its contents may be redistributed.",
+      "recommendation": "candidate-fallback-or-primary-for-icon-families-pending-license-review"
+    },
+    {
+      "id": "lycoris-images",
+      "name": "iujab/azurlane-images (referenced by @lycoristech/azurapi)",
+      "supportedFamilies": [
+        "ship-thumbnail",
+        "ship-painting",
+        "ship-skin"
+      ],
+      "unsupportedFamilies": [
+        "skill-icon",
+        "equipment-icon",
+        "augment-icon",
+        "faction-icon",
+        "hulltype-icon",
+        "rarity-icon"
+      ],
+      "referenceFormat": "complete-remote-url",
+      "host": "raw.githubusercontent.com",
+      "observedCoverage": "752 of 877 master ships (85.7%): 752 thumbnails, 2189 unique painting URLs.",
+      "strengths": [
+        "Thumbnails are keyed directly by canonical ship id — the simplest possible join.",
+        "WebP paintings are substantially smaller than Fernando's PNGs.",
+        "Reaches the project through an already-installed, GPL-licensed npm dependency.",
+        "All representative probes returned HTTP 200 with correct image content types."
+      ],
+      "weaknesses": [
+        "Ship art only — no equipment, skill, augment, faction, hull or rarity icons.",
+        "Misses 125 master ships entirely.",
+        "The images live in a SEPARATE repository that is not in data/manifests/upstream-sources.json and has never been audited by this project.",
+        "raw.githubusercontent.com rate limits apply."
+      ],
+      "licensingStatus": "license-not-found",
+      "licensingNote": "IMPORTANT: the @lycoristech/azurapi PACKAGE is GPL-3.0, but the images it links to live in iujab/azurlane-images, a different repository. Probing that repository's default branch for LICENSE, LICENSE.md, LICENSE.txt and COPYING returned HTTP 404 for all four (README.md returned 200). No license could be confirmed for the image repository. The GPL of the library does NOT extend to it.",
+      "recommendation": "candidate-primary-for-ship-art-pending-license-review"
+    },
+    {
+      "id": "mrlar-identifiers",
+      "name": "MrLar/AzurLaneData asset identifiers",
+      "supportedFamilies": [
+        "ship-icon-identifier",
+        "ship-skin",
+        "skill-icon",
+        "equipment-icon",
+        "augment-icon"
+      ],
+      "unsupportedFamilies": [
+        "ship-thumbnail",
+        "ship-painting",
+        "faction-icon",
+        "hulltype-icon",
+        "rarity-icon"
+      ],
+      "referenceFormat": "asset-identifier",
+      "host": null,
+      "observedCoverage": "The identifier layer already in master data: ships 100%, equipment 100%, augments 100%, skills 89.1%, 1543 skin ids.",
+      "strengths": [
+        "Already fully normalized into master data with per-field provenance.",
+        "Contains zero URLs and zero network dependency.",
+        "MIT licensed — the only upstream source with a confirmed permissive license.",
+        "Supplies the join keys (iconRef, skinIds) that the URL providers are addressed by."
+      ],
+      "weaknesses": [
+        "Hosts NO images at all. It is an identifier source, not an image provider.",
+        "Cannot resolve any asset on its own.",
+        "Omits default skins from ship.skins."
+      ],
+      "licensingStatus": "confirmed-mit-with-required-attribution",
+      "licensingNote": "MIT, but its README requires crediting Manjuu, Yongshi and Yostar Inc. This affects the DATA only — MrLar distributes no images, so no image redistribution question arises.",
+      "recommendation": "identifier-layer-not-an-image-provider"
+    },
+    {
+      "id": "koumakan-wiki",
+      "name": "Azur Lane Wiki (azurlane.koumakan.jp)",
+      "supportedFamilies": [],
+      "unsupportedFamilies": [
+        "ship-thumbnail",
+        "ship-painting",
+        "ship-skin",
+        "skill-icon",
+        "equipment-icon",
+        "augment-icon",
+        "faction-icon",
+        "hulltype-icon",
+        "rarity-icon"
+      ],
+      "referenceFormat": "complete-remote-url",
+      "host": "azurlane.koumakan.jp",
+      "observedCoverage": "752 wikiUrl values via Lycoris (100% of Lycoris ships), but these are HTML PAGE links, not image links.",
+      "strengths": [
+        "Human-readable reference page per ship, useful for provenance or a future 'open upstream' link."
+      ],
+      "weaknesses": [
+        "Provides NO image URLs whatsoever — probing a representative wikiUrl returned text/html, not an image.",
+        "Scraping the wiki for images would be a new upstream dependency with its own licensing and load considerations, and is out of scope."
+      ],
+      "licensingStatus": "not-audited",
+      "licensingNote": "This project has never audited the wiki's license. It is not in data/manifests/upstream-sources.json.",
+      "recommendation": "unsuitable-as-an-image-provider"
+    },
+    {
+      "id": "repository-relative-assets",
+      "name": "Repository-relative assets committed to this repo",
+      "supportedFamilies": [],
+      "unsupportedFamilies": [
+        "ship-thumbnail",
+        "ship-painting",
+        "ship-skin",
+        "skill-icon",
+        "equipment-icon",
+        "augment-icon",
+        "faction-icon",
+        "hulltype-icon",
+        "rarity-icon"
+      ],
+      "referenceFormat": "repository-relative-path",
+      "host": null,
+      "observedCoverage": "Zero. No image file exists in this repository and none may be added.",
+      "strengths": [],
+      "weaknesses": [
+        "Would require committing game artwork to a GPL source repository, which the project's public-distribution rules forbid outright."
+      ],
+      "licensingStatus": "forbidden-by-project-policy",
+      "licensingNote": "docs/open-source-distribution.md forbids committing game assets. Game artwork is not a GPL project asset.",
+      "recommendation": "unsuitable-forbidden"
+    },
+    {
+      "id": "local-offline-pack",
+      "name": "Future local offline asset pack / user-side cache",
+      "supportedFamilies": [
+        "ship-thumbnail",
+        "ship-painting",
+        "ship-skin",
+        "skill-icon",
+        "equipment-icon",
+        "faction-icon",
+        "hulltype-icon"
+      ],
+      "unsupportedFamilies": [
+        "augment-icon",
+        "rarity-icon"
+      ],
+      "referenceFormat": "local-path",
+      "host": null,
+      "observedCoverage": "Not implemented. Would inherit whatever coverage its upstream provider has.",
+      "strengths": [
+        "Removes runtime dependence on raw.githubusercontent.com and its rate limits.",
+        "A user resolving and caching assets on their own machine is a different act from this project redistributing them."
+      ],
+      "weaknesses": [
+        "Must never be committed to, or shipped inside, the source repository.",
+        "Cannot fix the augment-icon and rarity-icon gaps, because no upstream provider has those images.",
+        "Does not resolve the underlying licensing uncertainty of the sources it would fetch from."
+      ],
+      "licensingStatus": "must-remain-separate-from-source-and-license",
+      "licensingNote": "Any offline pack must remain separate from the source repository and from the GPL-3.0-only application license, per docs/open-source-distribution.md.",
+      "recommendation": "candidate-for-a-later-explicitly-authorized-phase"
+    }
+  ],
+  "reachabilityChecks": {
+    "method": "HTTP HEAD with redirects followed. No image body was downloaded, stored, or committed.",
+    "totalProbes": 13,
+    "allSucceeded": true,
+    "results": [
+      {
+        "family": "equipment-icon",
+        "provider": "fernando-remote-urls",
+        "url": "https://raw.githubusercontent.com/Fernando2603/AzurLane/main/images/equipment/1000.png",
+        "httpStatus": 200,
+        "contentType": "image/png",
+        "contentLengthBytes": 25428,
+        "redirects": 0,
+        "finalHost": "raw.githubusercontent.com",
+        "finalHostKind": "github-raw"
+      },
+      {
+        "family": "equipment-icon",
+        "provider": "fernando-remote-urls",
+        "url": "https://raw.githubusercontent.com/Fernando2603/AzurLane/main/images/equipment/500.png",
+        "httpStatus": 200,
+        "contentType": "image/png",
+        "contentLengthBytes": 26364,
+        "redirects": 0,
+        "finalHost": "raw.githubusercontent.com",
+        "finalHostKind": "github-raw"
+      },
+      {
+        "family": "faction-icon",
+        "provider": "fernando-remote-urls",
+        "url": "https://raw.githubusercontent.com/Fernando2603/AzurLane/main/images/nationality/2.png",
+        "httpStatus": 200,
+        "contentType": "image/png",
+        "contentLengthBytes": 78318,
+        "redirects": 0,
+        "finalHost": "raw.githubusercontent.com",
+        "finalHostKind": "github-raw"
+      },
+      {
+        "family": "hulltype-icon",
+        "provider": "fernando-remote-urls",
+        "url": "https://raw.githubusercontent.com/Fernando2603/AzurLane/main/images/type/1.png",
+        "httpStatus": 200,
+        "contentType": "image/png",
+        "contentLengthBytes": 2013,
+        "redirects": 0,
+        "finalHost": "raw.githubusercontent.com",
+        "finalHostKind": "github-raw"
+      },
+      {
+        "family": "ship-painting",
+        "provider": "lycoris-images",
+        "url": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite.webp",
+        "httpStatus": 200,
+        "contentType": "image/webp",
+        "contentLengthBytes": 131818,
+        "redirects": 0,
+        "finalHost": "raw.githubusercontent.com",
+        "finalHostKind": "github-raw"
+      },
+      {
+        "family": "ship-painting",
+        "provider": "lycoris-images",
+        "url": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_2.webp",
+        "httpStatus": 200,
+        "contentType": "image/webp",
+        "contentLengthBytes": 127834,
+        "redirects": 0,
+        "finalHost": "raw.githubusercontent.com",
+        "finalHostKind": "github-raw"
+      },
+      {
+        "family": "ship-skin",
+        "provider": "fernando-remote-urls",
+        "url": "https://raw.githubusercontent.com/Fernando2603/AzurLane/main/images/skin/100000/chibi.png",
+        "httpStatus": 200,
+        "contentType": "image/png",
+        "contentLengthBytes": 25569,
+        "redirects": 0,
+        "finalHost": "raw.githubusercontent.com",
+        "finalHostKind": "github-raw"
+      },
+      {
+        "family": "ship-skin",
+        "provider": "fernando-remote-urls",
+        "url": "https://raw.githubusercontent.com/Fernando2603/AzurLane/main/images/skin/202121/icon.png",
+        "httpStatus": 200,
+        "contentType": "image/png",
+        "contentLengthBytes": 27298,
+        "redirects": 0,
+        "finalHost": "raw.githubusercontent.com",
+        "finalHostKind": "github-raw"
+      },
+      {
+        "family": "ship-skin",
+        "provider": "fernando-remote-urls",
+        "url": "https://raw.githubusercontent.com/Fernando2603/AzurLane/main/images/skin/202121/painting.png",
+        "httpStatus": 200,
+        "contentType": "image/png",
+        "contentLengthBytes": 839509,
+        "redirects": 0,
+        "finalHost": "raw.githubusercontent.com",
+        "finalHostKind": "github-raw"
+      },
+      {
+        "family": "ship-thumbnail",
+        "provider": "lycoris-images",
+        "url": "https://raw.githubusercontent.com/iujab/azurlane-images/main/thumbnails/20212.png",
+        "httpStatus": 200,
+        "contentType": "image/png",
+        "contentLengthBytes": 101630,
+        "redirects": 0,
+        "finalHost": "raw.githubusercontent.com",
+        "finalHostKind": "github-raw"
+      },
+      {
+        "family": "skill-icon",
+        "provider": "fernando-remote-urls",
+        "url": "https://raw.githubusercontent.com/Fernando2603/AzurLane/main/images/skill/14.png",
+        "httpStatus": 200,
+        "contentType": "image/png",
+        "contentLengthBytes": 24964,
+        "redirects": 0,
+        "finalHost": "raw.githubusercontent.com",
+        "finalHostKind": "github-raw"
+      },
+      {
+        "family": "skill-icon",
+        "provider": "fernando-remote-urls",
+        "url": "https://raw.githubusercontent.com/Fernando2603/AzurLane/main/images/skill/20000.png",
+        "httpStatus": 200,
+        "contentType": "image/png",
+        "contentLengthBytes": 23807,
+        "redirects": 0,
+        "finalHost": "raw.githubusercontent.com",
+        "finalHostKind": "github-raw"
+      },
+      {
+        "family": "wiki-page",
+        "provider": "koumakan-wiki",
+        "url": "https://azurlane.koumakan.jp/wiki/Belfast",
+        "httpStatus": 200,
+        "contentType": "text/html; charset=utf-8",
+        "contentLengthBytes": 568,
+        "redirects": 1,
+        "finalHost": "koumakan.jp",
+        "finalHostKind": "wiki",
+        "note": "Redirects once and returns HTML, not an image. Confirms the wiki is not an image provider."
+      }
+    ]
+  },
+  "referenceQuality": {
+    "totalRemoteUrlsScannedAcrossUpstream": 20122,
+    "malformedOrNonHttps": 0,
+    "hosts": {
+      "raw.githubusercontent.com": 20122
+    },
+    "extensions": {
+      "png": 17933,
+      "webp": 2189
+    },
+    "note": "Every remote image reference in every source resolves to a single host, raw.githubusercontent.com. There is currently no CDN-backed provider. wikiUrl values (752, host azurlane.koumakan.jp) are excluded here because they are HTML pages, not images."
+  },
+  "knownGaps": [
+    {
+      "gap": "augment-icon has no image provider at all",
+      "severity": "high",
+      "detail": "All 248 augments carry an iconRef, but no source in this project can turn one into an image. Fernando has no augment icon file and Lycoris exposes no augment images."
+    },
+    {
+      "gap": "rarity-icon has no source",
+      "severity": "medium",
+      "detail": "No rarity icon file exists in any source. Only rarity codes/ids are available."
+    },
+    {
+      "gap": "master data carries no image URLs",
+      "severity": "informational",
+      "detail": "Any future resolver must join master identifiers against upstream sources (or a provider map) at runtime. This is a deliberate design property, not a defect, and it is why nothing needs to change in normalization for this audit."
+    },
+    {
+      "gap": "125 master ships have no Lycoris record; 127 have no Fernando skin record",
+      "severity": "medium",
+      "detail": "877 master ships vs 752 in Lycoris and 750 in Fernando ship_skin.json. Ship art coverage tops out around 85-86% from either provider."
+    },
+    {
+      "gap": "339 skills have a null iconRef and 279 use a namespaced 'augments/NNNN' identifier",
+      "severity": "medium",
+      "detail": "Skill iconRef is a mixed-type field (number | namespaced string | null). Fernando's skill_icon.json covers only 68.8% of skills — the weakest icon coverage of any populated family."
+    },
+    {
+      "gap": "80 equipment records have no Fernando icon URL",
+      "severity": "low",
+      "detail": "Fernando equipment_icon.json has 849 entries and covers 848 of 928 master equipment records (91.4%)."
+    },
+    {
+      "gap": "7 faction ids have no icon",
+      "severity": "low",
+      "detail": "Uncovered: 11 kingdom_of_tulipa, 12 liga_de_pedreria, 111 to_love_ru, 112 black_rock_shooter, 113 yumia, 114 danmachi, 115 date_a_live. Newer factions and collaborations. Only 24 of 877 ships are affected."
+    },
+    {
+      "gap": "every remote image reference depends on one host",
+      "severity": "medium",
+      "detail": "All 20122 remote image URLs point at raw.githubusercontent.com, which applies rate limits and is not intended for hotlinking at scale. There is no fallback host."
+    }
+  ],
+  "publicDistributionCautions": [
+    "Azur Lane artwork, icons, portraits, skins and other game assets are the property of Manjuu, Xiamen Yongshi and Yostar Inc. They are NOT GPL project assets and are not relicensed by this project.",
+    "No remote image may be copied into this source repository. This audit records URLs and identifiers only; it downloaded no image bodies and committed none.",
+    "Recording a URL or an identifier in this audit is not a claim of ownership over, or a right to redistribute, the file it points to.",
+    "Fernando2603/AzurLane has NO identifiable license. It must not be described as granting redistribution rights.",
+    "iujab/azurlane-images — the repository that actually hosts the images Lycoris links to — has NO license file on its default branch (LICENSE, LICENSE.md, LICENSE.txt and COPYING all returned HTTP 404). The GPL-3.0 license of the @lycoristech/azurapi package does NOT extend to it. It must not be described as granting redistribution rights.",
+    "MrLar/AzurLaneData is MIT but distributes no images; its required credit to Manjuu, Yongshi and Yostar Inc. is given in THIRD_PARTY_NOTICES.md.",
+    "A future application MAY resolve and cache assets locally on a user's own machine. That is an act by the user, distinct from redistribution by this project.",
+    "A future offline asset pack must remain separate from the source repository and from the GPL-3.0-only application license.",
+    "Because every image provider currently carries unresolved licensing status, shipping any prebuilt asset pack would require a separate review first."
+  ]
+}
