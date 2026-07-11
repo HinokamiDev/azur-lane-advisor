@@ -17,6 +17,8 @@
     "data:sync": "tsx scripts/data-sync.ts",
     "data:validate": "tsx scripts/data-validate.ts",
     "data:lookup": "tsx scripts/data-lookup.ts",
+    "assets:sync": "tsx scripts/assets-sync.ts",
+    "assets:lookup": "tsx scripts/assets-lookup.ts",
     "account": "tsx scripts/account.ts"
   },
   "dependencies": {

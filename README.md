@@ -75,6 +75,47 @@ npm run data:lookup -- id augment <augment-id>
 The lookup reports ambiguity (multiple matches) instead of choosing
 arbitrarily and exits non-zero if a query returns no matches.
 
+## Asset references
+
+Resolve remote image **references** for ship thumbnails, ship paintings, and
+skill icons.
+
+```
+npm run assets:sync                        # generate the asset-reference catalog
+npm run assets:lookup -- ship "Belfast"    # thumbnail + painting candidates
+npm run assets:lookup -- ship 20212        # by canonical id
+npm run assets:lookup -- skill 10610       # skill icon candidates
+```
+
+> **These commands resolve URLs only. No image file is ever downloaded**, cached,
+> or stored. There is no offline asset pack.
+
+`assets:sync` reads the generated master data plus the local upstream sources
+and writes a catalog to `data/generated/assets/`, which is **gitignored** like
+all other generated data. Each entity is keyed by its canonical master id, and
+each candidate records its provider, the original upstream URL, and where in
+the source that URL came from. Re-running with identical inputs produces
+identical bytes.
+
+**Provider coverage is incomplete, and missing art is a normal result** — a
+lookup with no candidate reports that and exits successfully:
+
+| Asset | Providers | Coverage |
+|---|---|---|
+| Ship thumbnail | Lycoris images | 752 / 877 ships |
+| Ship painting | Lycoris images, Fernando | 829 / 877 ships |
+| Skill icon | Fernando | 2134 / 3103 skills |
+
+Equipment icons, augment icons, skins, and faction/hull/rarity icons are **not**
+resolved — augment and rarity icons have no provider at all.
+
+> **Game artwork is not licensed under this project's GPL.** Azur Lane artwork
+> is the property of Manjuu, Xiamen Yongshi, and Yostar Inc. Both image
+> providers currently have **no identifiable license** for their images (see
+> [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)), which the CLI warns about
+> on every lookup. Resolving a URL grants no right to redistribute the image it
+> points to.
+
 ## Personal Dock tracker
 
 Track your own ships: which are in your Dock, their level, and their skill
@@ -216,6 +257,7 @@ npm run check                 # typecheck + test
 | Path | Purpose | Tracked? |
 |------|---------|----------|
 | `src/account/` | Personal Dock domain, storage, JSON adapter, CLI | yes |
+| `src/assets/` | Asset providers, catalog generation, resolver, CLI | yes |
 | `src/data-sources/` | Bootstrap + audit + source config | yes |
 | `src/normalization/` | Zod schemas, catalogs, cross-source normalization, writer, sync, validate, lookup | yes |
 | `src/config/` | Typed project configuration | yes |
