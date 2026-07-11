@@ -19,16 +19,26 @@
     "data:lookup": "tsx scripts/data-lookup.ts",
     "assets:sync": "tsx scripts/assets-sync.ts",
     "assets:lookup": "tsx scripts/assets-lookup.ts",
-    "account": "tsx scripts/account.ts"
+    "account": "tsx scripts/account.ts",
+    "web:prepare": "tsx scripts/web-prepare.ts",
+    "web:dev": "npm run web:prepare && vite --config web/vite.config.ts",
+    "web:build": "npm run web:prepare && tsc -p web/tsconfig.json --noEmit && vite build --config web/vite.config.ts",
+    "web:preview": "vite preview --config web/vite.config.ts"
   },
   "dependencies": {
     "@lycoristech/azurapi": "0.1.0",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
     "zod": "4.4.3"
   },
   "devDependencies": {
     "@types/node": "26.1.1",
+    "@types/react": "19.2.17",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "6.0.3",
     "tsx": "4.23.0",
     "typescript": "7.0.2",
+    "vite": "8.1.4",
     "vitest": "4.1.10"
   }
 }

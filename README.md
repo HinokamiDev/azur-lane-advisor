@@ -75,6 +75,37 @@ npm run data:lookup -- id augment <augment-id>
 The lookup reports ambiguity (multiple matches) instead of choosing
 arbitrarily and exits non-zero if a query returns no matches.
 
+## Ship catalog (web UI)
+
+A **read-only** ship catalog: every ship from master data, as a searchable
+portrait grid.
+
+```
+npm run web:dev        # prepare the browser catalog, then start the dev server
+npm run web:build      # prepare, typecheck, and build the static site to web/dist/
+npm run web:preview    # preview the existing production build
+```
+
+`web:dev` and `web:build` run `npm run web:prepare` first, which generates
+`web/public/generated/ship-catalog.json` from the **existing generated master
+data**. If the asset-reference catalog is missing it is produced by calling
+`assets:sync`. Preparation **never** runs `data:bootstrap` or `data:sync` for
+you — if master data is missing it stops and tells you which command to run.
+
+- **Portraits load remotely at display time.** No image is bundled, downloaded,
+  or cached, and no image is committed. Each card tries its thumbnail
+  references first and falls back to a painting only if those fail.
+- **Missing images fall back to a placeholder.** 48 of 877 ships have no image
+  from any provider; their cards still render in full.
+- Both the browser catalog (`web/public/generated/`) and the build output
+  (`web/dist/`) are **gitignored**.
+- Search matches English name, aliases, and canonical ID, locally and with no
+  network request.
+
+The UI is a catalog only. **Personal Dock editing remains CLI-only** — see
+[Personal Dock tracker](#personal-dock-tracker) — and the web app never reads
+your account data.
+
 ## Asset references
 
 Resolve remote image **references** for ship thumbnails, ship paintings, and
@@ -258,6 +289,9 @@ npm run check                 # typecheck + test
 |------|---------|----------|
 | `src/account/` | Personal Dock domain, storage, JSON adapter, CLI | yes |
 | `src/assets/` | Asset providers, catalog generation, resolver, CLI | yes |
+| `src/web-catalog/` | Browser-catalog schema + deterministic generation (Node) | yes |
+| `web/` | React + Vite ship-catalog UI | yes |
+| `web/public/generated/`, `web/dist/` | Generated browser catalog + build output | **no** (gitignored) |
 | `src/data-sources/` | Bootstrap + audit + source config | yes |
 | `src/normalization/` | Zod schemas, catalogs, cross-source normalization, writer, sync, validate, lookup | yes |
 | `src/config/` | Typed project configuration | yes |

@@ -5,6 +5,8 @@ data/cache/
 data/generated/
 coverage/
 .local/
+web/dist/
+web/public/generated/
 .env
 .env.*
 !.env.example

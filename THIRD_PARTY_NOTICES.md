@@ -36,6 +36,8 @@ the combined work is the compatible choice.
 |---|---|---|---|---|
 | [`@lycoristech/azurapi`](https://github.com/iujab/Lycoris-AzurAPI) | 0.1.0 | GPL-3.0 — see note below | yes (`LICENSE`, verbatim GPL-3.0 text) | no — installed from npm |
 | [`zod`](https://github.com/colinhacks/zod) | 4.4.3 | MIT | yes (`LICENSE`) | no — installed from npm |
+| [`react`](https://github.com/facebook/react) | 19.2.7 | MIT | yes (`LICENSE`) | no in-repo; **bundled into the web build** |
+| [`react-dom`](https://github.com/facebook/react) | 19.2.7 | MIT | yes (`LICENSE`) | no in-repo; **bundled into the web build** |
 
 **`@lycoristech/azurapi`** — Copyright (c) iujab. Used as the runtime ship
 database (`src/normalization/loaders.ts`) and as one of the normalization
@@ -64,6 +66,13 @@ fan project, not affiliated with Manjuu, Yongshi, or Yostar.
 **`zod`** — Copyright (c) 2025 Colin McDonnell. Used for schema validation
 throughout `src/`.
 
+**`react`** and **`react-dom`** — Copyright (c) Meta Platforms, Inc. and
+affiliates. MIT. Used for the read-only ship-catalog web UI under `web/`. MIT is
+GPL-3.0-compatible, so the combined work remains distributable under
+GPL-3.0-only. These are the only runtime dependencies compiled into the
+production web bundle (`web/dist/`, which is gitignored and not committed); if
+that bundle is ever distributed, their MIT notices must be preserved with it.
+
 ### 2.2 Development npm dependencies
 
 Build- and test-time only. None of these are linked into or redistributed with
@@ -75,6 +84,10 @@ our source.
 | [`vitest`](https://github.com/vitest-dev/vitest) | 4.1.10 | MIT | yes (`LICENSE.md`) |
 | [`tsx`](https://github.com/privatenumber/tsx) | 4.23.0 | MIT | yes (`LICENSE`) |
 | [`@types/node`](https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/node) | 26.1.1 | MIT | yes (`LICENSE`) |
+| [`vite`](https://github.com/vitejs/vite) | 8.1.4 | MIT | yes (`LICENSE.md`) |
+| [`@vitejs/plugin-react`](https://github.com/vitejs/vite-plugin-react) | 6.0.3 | MIT | yes (`LICENSE`) |
+| [`@types/react`](https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/react) | 19.2.17 | MIT | yes (`LICENSE`) |
+| [`@types/react-dom`](https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/react-dom) | 19.2.3 | MIT | yes (`LICENSE`) |
 
 - `typescript` — Copyright (c) Microsoft Corporation. Apache-2.0 requires that
   its `LICENSE` and `NOTICE.txt` be preserved in any redistribution of the
@@ -82,6 +95,12 @@ our source.
 - `vitest` — Copyright (c) 2021-Present VoidZero Inc. and Vitest contributors.
 - `tsx` — Copyright (c) Hiroki Osame.
 - `@types/node` — Copyright (c) Microsoft Corporation, via DefinitelyTyped.
+- `vite` — Copyright (c) 2019-present, VoidZero Inc. and Vite contributors.
+  Build tool for the `web/` UI; not shipped in the bundle.
+- `@vitejs/plugin-react` — Copyright (c) 2019-present, Yuxi (Evan) You and Vite
+  contributors.
+- `@types/react`, `@types/react-dom` — Copyright (c) Microsoft Corporation, via
+  DefinitelyTyped. Types only; erased at build time.
 
 ### 2.3 Upstream data sources
 
