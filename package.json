@@ -11,12 +11,13 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "npm run typecheck && npm run test",
-    "data:bootstrap": "tsx scripts/not-implemented.ts data:bootstrap",
-    "data:audit": "tsx scripts/not-implemented.ts data:audit",
+    "data:bootstrap": "tsx scripts/data-bootstrap.ts",
+    "data:audit": "tsx scripts/data-audit.ts",
     "data:sync": "tsx scripts/not-implemented.ts data:sync",
     "data:validate": "tsx scripts/not-implemented.ts data:validate"
   },
   "dependencies": {
+    "@lycoristech/azurapi": "0.1.0",
     "zod": "4.4.3"
   },
   "devDependencies": {

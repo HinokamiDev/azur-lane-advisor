@@ -1,0 +1,127 @@
+{
+  "id": "1010001",
+  "names": {
+    "en": "Neptune",
+    "jp": "ネプテューヌ",
+    "cn": "涅普顿",
+    "code": "HDN Neptune"
+  },
+  "rarity": "Elite",
+  "stars": {
+    "stars": "★★★★★",
+    "value": 5
+  },
+  "thumbnail": "https://raw.githubusercontent.com/iujab/azurlane-images/main/thumbnails/1010001.png",
+  "wikiUrl": "https://azurlane.koumakan.jp/wiki/Neptune",
+  "class": "Unknown",
+  "hullType": "Light Cruiser",
+  "nationality": "META",
+  "stats": {
+    "level100": {
+      "health": 2935,
+      "firepower": 136,
+      "torpedo": 258,
+      "evasion": 94,
+      "antiwar": 260,
+      "aviation": 0,
+      "reload": 153,
+      "speed": 31.5,
+      "luck": 73,
+      "accuracy": 133
+    },
+    "level120": {
+      "health": 3236,
+      "firepower": 144,
+      "torpedo": 273,
+      "evasion": 108,
+      "antiwar": 285,
+      "aviation": 0,
+      "reload": 162,
+      "speed": 31.5,
+      "luck": 73,
+      "accuracy": 149
+    }
+  },
+  "enhanceValue": {
+    "firepower": 28,
+    "torpedo": 53,
+    "aviation": 0,
+    "reload": 47
+  },
+  "slots": [
+    {
+      "type": "Artillery (Light Cruiser)",
+      "minEfficiency": 1.2,
+      "maxEfficiency": 1.4
+    },
+    {
+      "type": "Torpedo",
+      "minEfficiency": 1.4,
+      "maxEfficiency": 1.5
+    },
+    {
+      "type": "Anti-Air Gun",
+      "minEfficiency": 1,
+      "maxEfficiency": 1
+    }
+  ],
+  "skills": [
+    {
+      "color": "yellow",
+      "names": {
+        "en": "Protagonist Aura"
+      },
+      "description": "If deployed with any other Neptunia ship, increases own damage by 10.0% and decreases own damage taken by 6.0%. For every other Neptunia ship deployed, further increases own damage by 2.0%,and decreases own damage taken by 1.0%"
+    }
+  ],
+  "limitBreaks": [
+    [
+      "Main gun efficiency +5%"
+    ],
+    [
+      "Torpedo base +1",
+      "Torpedo preload +1",
+      "Torpedo efficiency +10%"
+    ],
+    [
+      "Main gun efficiency +15%"
+    ]
+  ],
+  "construction": {
+    "availableIn": {
+      "light": false,
+      "heavy": false,
+      "aviation": false,
+      "limited": true,
+      "exchange": false
+    }
+  },
+  "scrapValue": {
+    "coin": 1700,
+    "oil": 0,
+    "medal": 4
+  },
+  "obtainedFrom": {
+    "obtainedFrom": "Event: Visitors from Another Dimension"
+  },
+  "retrofit": false,
+  "misc": {
+    "voice": {
+      "name": "Rie Tanaka"
+    }
+  },
+  "skins": [
+    {
+      "name": "Neptune",
+      "image": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/HDN101.webp",
+      "images": {
+        "default": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/HDN101.webp",
+        "censored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/HDN101.webp"
+      },
+      "info": {
+        "obtainedFrom": "Default",
+        "enClient": "Yes"
+      }
+    }
+  ]
+}

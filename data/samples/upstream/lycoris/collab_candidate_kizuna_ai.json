@@ -1,0 +1,138 @@
+{
+  "id": "1040001",
+  "names": {
+    "en": "Kizuna AI",
+    "jp": "キズナアイ",
+    "cn": "绊爱",
+    "code": "KizunaAI"
+  },
+  "rarity": "Elite",
+  "stars": {
+    "stars": "★★★★★",
+    "value": 5
+  },
+  "thumbnail": "https://raw.githubusercontent.com/iujab/azurlane-images/main/thumbnails/1040001.png",
+  "wikiUrl": "https://azurlane.koumakan.jp/wiki/Kizuna%20AI",
+  "class": "KizunaAI",
+  "hullType": "Destroyer",
+  "nationality": "Universal",
+  "stats": {
+    "level100": {
+      "health": 1505,
+      "firepower": 66,
+      "torpedo": 425,
+      "evasion": 203,
+      "antiwar": 143,
+      "aviation": 0,
+      "reload": 178,
+      "speed": 42,
+      "luck": 66,
+      "accuracy": 165
+    },
+    "level120": {
+      "health": 1668,
+      "firepower": 70,
+      "torpedo": 447,
+      "evasion": 230,
+      "antiwar": 157,
+      "aviation": 0,
+      "reload": 189,
+      "speed": 42,
+      "luck": 66,
+      "accuracy": 186
+    }
+  },
+  "enhanceValue": {
+    "firepower": 14,
+    "torpedo": 90,
+    "aviation": 0,
+    "reload": 55
+  },
+  "slots": [
+    {
+      "type": "Artillery (Destroyer)",
+      "minEfficiency": 0.7,
+      "maxEfficiency": 0.75
+    },
+    {
+      "type": "Torpedo",
+      "minEfficiency": 1.4,
+      "maxEfficiency": 1.6
+    },
+    {
+      "type": "Anti-Air Gun",
+      "minEfficiency": 1,
+      "maxEfficiency": 1.05
+    }
+  ],
+  "skills": [
+    {
+      "color": "yellow",
+      "names": {
+        "en": "Kizuna Beam"
+      },
+      "description": "Every 20s: this ship performs super A.I. hacking to decrease the FP, TRP, and AVI of all enemies by a large amount (up to 8.0%) for 8s... Also has a small chance to accidentally increase the stats of all enemies instead."
+    },
+    {
+      "color": "blue",
+      "names": {
+        "en": "Crisis Prevention!"
+      },
+      "description": "When this ship takes DMG: 12.0% chance to fire a special torpedo barrage and avoid all enemy attacks for 3s. Once the effect ends: increases this ship's EVA by 40.0% for 3s."
+    }
+  ],
+  "limitBreaks": [
+    [
+      "Torpedo efficiency +5%"
+    ],
+    [
+      "Torpedo base +1",
+      "Torpedo preload +1",
+      "Torpedo efficiency +10%"
+    ],
+    [
+      "All weapons' efficiency +5%"
+    ]
+  ],
+  "scrapValue": {
+    "coin": 1448,
+    "oil": 0,
+    "medal": 4
+  },
+  "obtainedFrom": {
+    "obtainedFrom": "Event：Virtual Connection Synchronicity"
+  },
+  "retrofit": false,
+  "misc": {
+    "voice": {
+      "name": "Kizuna AI"
+    }
+  },
+  "skins": [
+    {
+      "name": "Kizuna AI",
+      "image": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/aijiangDD.webp",
+      "images": {
+        "default": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/aijiangDD.webp",
+        "censored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/aijiangDD.webp"
+      },
+      "info": {
+        "obtainedFrom": "Default",
+        "enClient": "Yes"
+      }
+    },
+    {
+      "name": "Festive Kizuna AI",
+      "image": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/aijiangDD_2.webp",
+      "images": {
+        "default": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/aijiangDD_2.webp",
+        "censored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/aijiangDD_2.webp"
+      },
+      "info": {
+        "cost": 780,
+        "obtainedFrom": "Limited (Event)",
+        "enClient": "Yes"
+      }
+    }
+  ]
+}

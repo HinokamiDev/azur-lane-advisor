@@ -1,0 +1,272 @@
+{
+  "id": "20212",
+  "names": {
+    "en": "Belfast",
+    "jp": "ベルファスト",
+    "cn": "贝尔法斯特",
+    "code": "HMS Belfast"
+  },
+  "rarity": "Super Rare",
+  "stars": {
+    "stars": "★★★★★★",
+    "value": 6
+  },
+  "thumbnail": "https://raw.githubusercontent.com/iujab/azurlane-images/main/thumbnails/20212.png",
+  "wikiUrl": "https://azurlane.koumakan.jp/wiki/Belfast",
+  "class": "Edinburgh Class",
+  "hullType": "Light Cruiser",
+  "nationality": "Royal Navy",
+  "stats": {
+    "level100": {
+      "health": 3400,
+      "firepower": 160,
+      "torpedo": 304,
+      "evasion": 91,
+      "antiwar": 253,
+      "aviation": 0,
+      "reload": 163,
+      "speed": 32,
+      "luck": 88,
+      "accuracy": 135
+    },
+    "level120": {
+      "health": 3745,
+      "firepower": 169,
+      "torpedo": 321,
+      "evasion": 104,
+      "antiwar": 276,
+      "aviation": 0,
+      "reload": 172,
+      "speed": 32,
+      "luck": 88,
+      "accuracy": 151
+    }
+  },
+  "enhanceValue": {
+    "firepower": 33,
+    "torpedo": 63,
+    "aviation": 0,
+    "reload": 50
+  },
+  "slots": [
+    {
+      "type": "Artillery (Light Cruiser)",
+      "minEfficiency": 1.3,
+      "maxEfficiency": 1.5
+    },
+    {
+      "type": "Torpedo",
+      "minEfficiency": 1.45,
+      "maxEfficiency": 1.55
+    },
+    {
+      "type": "Anti-Air Gun",
+      "minEfficiency": 1,
+      "maxEfficiency": 1
+    }
+  ],
+  "skills": [
+    {
+      "color": "red",
+      "names": {
+        "en": "Burn Order"
+      },
+      "description": "Increases this ship's DMG with HE by 25.0% and chance to ignite enemies by 3.0%."
+    },
+    {
+      "color": "blue",
+      "names": {
+        "en": "Smokescreen: Light Cruisers"
+      },
+      "description": "10s after the battle begins and 20.0% chance every 20s after that: deploys a smokescreen that increases Evasion Rate by 35.0% and decreases DMG taken from enemy aircraft by 35.0% for all your ships inside it. Smokescreen lasts for 10s, and does not stack with other smokescreens."
+    },
+    {
+      "color": "red",
+      "names": {
+        "en": "All Out Assault Ⅱ"
+      },
+      "description": "Activates All Out Assault Ⅱ: Belfast once every 8 times the Main Guns are fired."
+    }
+  ],
+  "limitBreaks": [
+    [
+      "Unlock All Out Assault",
+      "Main gun efficiency +5%"
+    ],
+    [
+      "Torpedo base +1",
+      "Torpedo preload +1",
+      "Torpedo efficiency +10%"
+    ],
+    [
+      "Improve All Out Assault",
+      "Main gun efficiency +15%"
+    ]
+  ],
+  "construction": {
+    "availableIn": {
+      "light": true,
+      "heavy": false,
+      "aviation": false,
+      "limited": false,
+      "exchange": false
+    }
+  },
+  "scrapValue": {
+    "coin": 1700,
+    "oil": 0,
+    "medal": 10
+  },
+  "fleetTech": {
+    "techPoints": {
+      "collection": 12,
+      "maxLimitBreak": 24,
+      "maxLevel": 18,
+      "total": 54
+    },
+    "statsBonus": {
+      "collection": {
+        "stat": "antiaircraft",
+        "bonus": 1,
+        "applicable": [
+          "Light Cruiser"
+        ]
+      },
+      "maxLevel": {
+        "stat": "firepower",
+        "bonus": 1,
+        "applicable": [
+          "Light Cruiser"
+        ]
+      }
+    }
+  },
+  "obtainedFrom": {
+    "obtainedFrom": "Requisition (random chance)"
+  },
+  "retrofit": false,
+  "misc": {
+    "voice": {
+      "name": "Yui Horie"
+    }
+  },
+  "skins": [
+    {
+      "name": "Belfast",
+      "image": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite.webp",
+      "images": {
+        "default": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite.webp",
+        "censored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite.webp"
+      },
+      "info": {
+        "obtainedFrom": "Default",
+        "enClient": "Yes"
+      }
+    },
+    {
+      "name": "Iridescent Rosa",
+      "image": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_2.webp",
+      "images": {
+        "default": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_2.webp",
+        "censored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_2.webp"
+      },
+      "info": {
+        "cost": 1180,
+        "obtainedFrom": "Skin Shop",
+        "live2dModel": true,
+        "enClient": "Yes"
+      }
+    },
+    {
+      "name": "Serene Steel",
+      "image": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_5.webp",
+      "images": {
+        "default": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_5.webp",
+        "censored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_5.webp"
+      },
+      "info": {
+        "cost": 1180,
+        "obtainedFrom": "Skin Shop",
+        "enClient": "Yes"
+      }
+    },
+    {
+      "name": "The Noble Attendant",
+      "image": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_3.webp",
+      "images": {
+        "default": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_3.webp",
+        "censored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_3.webp"
+      },
+      "info": {
+        "cost": 880,
+        "obtainedFrom": "Skin Shop",
+        "enClient": "Yes"
+      }
+    },
+    {
+      "name": "Shopping with the Head Maid",
+      "image": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_4.webp",
+      "images": {
+        "default": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_4.webp",
+        "censored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_4.webp"
+      },
+      "info": {
+        "obtainedFrom": "Special",
+        "enClient": "Yes"
+      }
+    },
+    {
+      "name": "Piping-Hot Perfection",
+      "image": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_7.webp",
+      "images": {
+        "default": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_7.webp",
+        "censored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_7.webp"
+      },
+      "info": {
+        "cost": 800,
+        "obtainedFrom": "Limited (Event)",
+        "enClient": "Yes"
+      }
+    },
+    {
+      "name": "Folded Fascination",
+      "image": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_8.webp",
+      "images": {
+        "default": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_8.webp",
+        "censored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_8.webp"
+      },
+      "info": {
+        "cost": 880,
+        "obtainedFrom": "Skin Shop",
+        "enClient": "Yes"
+      }
+    },
+    {
+      "name": "Blissful Service",
+      "image": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_9_rw.webp",
+      "images": {
+        "default": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_9_rw.webp",
+        "censored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_9.webp",
+        "censored_nobg": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_9_rw.webp",
+        "uncensored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_9_n.webp"
+      },
+      "info": {
+        "cost": 980,
+        "obtainedFrom": "Limited (Event)",
+        "enClient": "Yes"
+      }
+    },
+    {
+      "name": "The Pledge of Claddagh",
+      "image": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_h.webp",
+      "images": {
+        "default": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_h.webp",
+        "censored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/beierfasite_h.webp"
+      },
+      "info": {
+        "obtainedFrom": "Wedding",
+        "enClient": "Yes"
+      }
+    }
+  ]
+}

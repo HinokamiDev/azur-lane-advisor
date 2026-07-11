@@ -4,40 +4,40 @@ Azur Lane Advisor is built in layered slices. Each layer has an explicit
 input, an explicit output, and a clear owner. Layers below the current phase
 are not implemented and are marked as such.
 
-## Layer 1 — External upstream sources *(not implemented)*
+## Layer 1 — External upstream sources *(implemented, `data-integration` phase)*
 
-Read-only clones of third-party Azur Lane data repositories. These live under
+Read-only shallow / partial / sparse clones of third-party Azur Lane data
+repositories, plus one runtime library installed via npm. Clones live under
 the top-level `external/` directory and are **gitignored** — nothing from
-`external/` is ever committed to this repository.
+`external/` is ever committed.
+
+- Bootstrap: `npm run data:bootstrap` (see `src/data-sources/bootstrap.ts`).
+- Source configuration: `src/data-sources/config.ts`.
+- Pinned commits, disk sizes, sparse paths: `data/manifests/upstream-sources.json`.
+- Factual audit: `docs/data-source-audit.md`.
 
 Rules:
 
-- Adapters may read from these directories.
-- Adapters may not write to these directories.
-- Adapters must be pinned to a specific commit of each upstream repository.
-- Upstream repository schemas must be discovered by reading the actual files
-  in `external/`, not guessed.
+- Adapters (future) read from these directories; they must not write to them.
+- Adapters must be pinned to the exact commit recorded in the source manifest.
+- Upstream schemas are discovered by reading the actual files in `external/`,
+  not guessed. The audit reports what is actually there.
 
 ## Layer 2 — Generated normalized master data *(not implemented)*
 
-Transformed, normalized game data (ships, equipment, skills, assets, etc.)
-written into `data/generated/`. This layer is:
+Transformed, normalized game data written into `data/generated/`. This layer
+will be:
 
 - Deterministic — the same upstream commit pins produce byte-identical output.
-- Provenance-carrying — every record links back to its source commit and file.
+- Provenance-carrying — every record links back to its source commit and
+  file.
 - Free of subjective judgment — no tier lists, no meta rankings.
 
-## Layer 3 — Provenance and source manifests *(not implemented)*
+## Layer 3 — Provenance and source manifests *(partially implemented)*
 
-Pinned source manifests in `data/manifests/` capturing:
-
-- source name and URL,
-- pinned commit hash,
-- sparse-checkout paths,
-- fetch timestamp,
-- content checksums.
-
-Runtime provenance code lives in `src/provenance/`.
+- Implemented: `data/manifests/upstream-sources.json` records source pins.
+- Not implemented: per-field provenance tracking during normalization.
+  Runtime provenance code will live in `src/provenance/`.
 
 ## Layer 4 — Personal account data *(not implemented)*
 
@@ -55,8 +55,3 @@ that consumes master data and account data.
 
 CLI or UI on top of the layers above. Not scoped in this project until far
 later.
-
-## Current phase — `data-foundation`
-
-Only the project scaffold, typed configuration, Zod runtime validation, and
-test setup exist. Layers 1–6 above are placeholders.

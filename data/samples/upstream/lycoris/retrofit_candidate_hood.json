@@ -1,0 +1,223 @@
+{
+  "id": "20403",
+  "names": {
+    "en": "Hood",
+    "jp": "フッド",
+    "cn": "胡德",
+    "code": "HMS Hood"
+  },
+  "rarity": "Super Rare",
+  "stars": {
+    "stars": "★★★★★★",
+    "value": 6
+  },
+  "thumbnail": "https://raw.githubusercontent.com/iujab/azurlane-images/main/thumbnails/20403.png",
+  "wikiUrl": "https://azurlane.koumakan.jp/wiki/Hood",
+  "class": "Admiral Class",
+  "hullType": "Battlecruiser",
+  "nationality": "Royal Navy",
+  "stats": {
+    "level100": {
+      "health": 7243,
+      "firepower": 308,
+      "torpedo": 0,
+      "evasion": 31,
+      "antiwar": 279,
+      "aviation": 0,
+      "reload": 142,
+      "speed": 31,
+      "luck": 38,
+      "accuracy": 57
+    },
+    "level120": {
+      "health": 7967,
+      "firepower": 324,
+      "torpedo": 0,
+      "evasion": 35,
+      "antiwar": 305,
+      "aviation": 0,
+      "reload": 150,
+      "speed": 31,
+      "luck": 38,
+      "accuracy": 64
+    }
+  },
+  "enhanceValue": {
+    "firepower": 66,
+    "torpedo": 0,
+    "aviation": 0,
+    "reload": 44
+  },
+  "slots": [
+    {
+      "type": "Artillery (Battleship)",
+      "minEfficiency": 1.1,
+      "maxEfficiency": 1.4
+    },
+    {
+      "type": "Artillery (Destroyer)",
+      "minEfficiency": 1.5,
+      "maxEfficiency": 1.5
+    },
+    {
+      "type": "Anti-Air Gun",
+      "minEfficiency": 1,
+      "maxEfficiency": 1
+    }
+  ],
+  "skills": [
+    {
+      "color": "red",
+      "names": {
+        "en": "Royal Navy's Glory"
+      },
+      "description": "When this ship fires a Salvo: 70.0% chance to fire a special barrage and increase the RLD of your Main Fleet by 40.0% for 8s. Barrage DMG is based on the skill's level."
+    }
+  ],
+  "limitBreaks": [
+    [
+      "Main gun base +1",
+      "Main gun efficiency +5%"
+    ],
+    [
+      "Secondary Gun base +2",
+      "Main gun efficiency +10%"
+    ],
+    [
+      "Main gun base +1",
+      "Main gun efficiency +15%"
+    ]
+  ],
+  "construction": {
+    "availableIn": {
+      "light": false,
+      "heavy": true,
+      "aviation": false,
+      "limited": false,
+      "exchange": false
+    }
+  },
+  "scrapValue": {
+    "coin": 2682,
+    "oil": 0,
+    "medal": 10
+  },
+  "fleetTech": {
+    "techPoints": {
+      "collection": 16,
+      "maxLimitBreak": 32,
+      "maxLevel": 24,
+      "total": 72
+    },
+    "statsBonus": {
+      "collection": {
+        "stat": "health",
+        "bonus": 1,
+        "applicable": [
+          "Battlecruiser",
+          "Battleship",
+          "Aviation Battleship"
+        ]
+      },
+      "maxLevel": {
+        "stat": "evasion",
+        "bonus": 1,
+        "applicable": [
+          "Battlecruiser"
+        ]
+      }
+    }
+  },
+  "obtainedFrom": {
+    "obtainedFrom": "Requisition (random chance)"
+  },
+  "retrofit": false,
+  "misc": {
+    "voice": {
+      "name": "Atsuko Tanaka"
+    }
+  },
+  "skins": [
+    {
+      "name": "Hood",
+      "image": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude.webp",
+      "images": {
+        "default": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude.webp",
+        "censored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude.webp"
+      },
+      "info": {
+        "obtainedFrom": "Default",
+        "enClient": "Yes"
+      }
+    },
+    {
+      "name": "Lady of the Shining Sun",
+      "image": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_2.webp",
+      "images": {
+        "default": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_2.webp",
+        "censored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_2.webp"
+      },
+      "info": {
+        "cost": 800,
+        "obtainedFrom": "Skin Shop",
+        "enClient": "Yes"
+      }
+    },
+    {
+      "name": "Porcelain Grace",
+      "image": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_3.webp",
+      "images": {
+        "default": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_3.webp",
+        "censored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_3.webp",
+        "uncensored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_3_n.webp"
+      },
+      "info": {
+        "cost": 880,
+        "obtainedFrom": "Limited (Event)",
+        "enClient": "Yes"
+      }
+    },
+    {
+      "name": "Dawnlight's Dame",
+      "image": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_4_rw.webp",
+      "images": {
+        "default": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_4_rw.webp",
+        "censored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_4.webp",
+        "censored_nobg": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_4_rw.webp",
+        "uncensored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_4_n.webp"
+      },
+      "info": {
+        "cost": 880,
+        "obtainedFrom": "Skin Shop",
+        "enClient": "Yes"
+      }
+    },
+    {
+      "name": "Gentlewoman and Stallion",
+      "image": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_5_rw.webp",
+      "images": {
+        "default": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_5_rw.webp",
+        "censored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_5.webp",
+        "censored_nobg": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_5_rw.webp",
+        "uncensored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_5_n.webp"
+      },
+      "info": {
+        "cost": 880,
+        "obtainedFrom": "Skin Shop",
+        "enClient": "Yes"
+      }
+    },
+    {
+      "name": "Rosey Love Poem",
+      "image": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_h.webp",
+      "images": {
+        "default": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_h.webp",
+        "censored": "https://raw.githubusercontent.com/iujab/azurlane-images/main/paintings/hude_h.webp"
+      },
+      "info": {
+        "obtainedFrom": "Special",
+        "enClient": "Yes"
+      }
+    }
+  ]
+}

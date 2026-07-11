@@ -1,0 +1,10 @@
+{
+  "packageName": "@lycoristech/azurapi",
+  "packageVersion": "0.1.0",
+  "bundledDataVersion": {
+    "generatedAt": "2026-04-27T02:31:16.515Z",
+    "shipCount": 752,
+    "schemaVersion": "0.0.1"
+  },
+  "note": "These sample records are unmodified copies of the data returned by the installed @lycoristech/azurapi package. Sources of truth: node_modules/@lycoristech/azurapi/data."
+}
