@@ -98,6 +98,22 @@ npm run check                 # typecheck + test
 | `external/` | Read-only shallow / partial clones | no |
 | `.npm-cache/` | Project-local npm cache | no |
 
+## License
+
+The application source code is licensed **GPL-3.0-only** — see
+[`LICENSE`](LICENSE).
+
+Azur Lane and all related copyrights and assets are the property of Manjuu,
+Xiamen Yongshi, and Yostar Inc. respectively. This is an unofficial,
+non-commercial fan project, not affiliated with them. Game names, artwork,
+icons, and other assets are **not** relicensed under GPL by this project.
+
+- [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — per-dependency and
+  per-source license status, including sources whose license could not be
+  confirmed.
+- [`docs/open-source-distribution.md`](docs/open-source-distribution.md) —
+  what is and is not distributed, and why.
+
 ## Documentation
 
 - [`docs/architecture.md`](docs/architecture.md) — layered design.

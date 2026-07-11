@@ -25,7 +25,8 @@ tier lists, or UI work until an explicit later task requests it.
 - `src/provenance/`, `src/validation/` — empty boundary modules (later phases).
 - `scripts/` — CLI entry points.
 - `tests/` — Vitest suites.
-- `docs/` — architecture, per-source audit, master-data + precedence docs.
+- `docs/` — architecture, per-source audit, master-data + precedence docs,
+  open-source distribution boundaries.
 - `schemas/` — reserved.
 - `data/manifests/` — `upstream-sources.json`, `data-audit.json`.
 - `data/samples/upstream/` — verbatim upstream samples.
@@ -76,6 +77,28 @@ Always run `npm run check` after any implementation change.
   opinionated is a separate future layer.
 - **Personal account data must remain separate from master data.** Master
   data never assumes account state.
+
+## Licensing and public distribution
+
+The project is published as open source under **GPL-3.0-only** (`LICENSE`).
+Boundaries are documented in `docs/open-source-distribution.md`; per-source
+license status is in `THIRD_PARTY_NOTICES.md`.
+
+- **Inspect the license of every new dependency or upstream source.** Read its
+  actual license file and package metadata locally. Never infer a license from
+  reputation or from a sibling project. If nothing confirms it, record it as
+  "license not found" or "ambiguous" — never guess, and never claim an
+  unlicensed source may be redistributed.
+- **Update `THIRD_PARTY_NOTICES.md` in the same change** that introduces,
+  changes, or removes a dependency or upstream source.
+- **New code must remain compatible with GPL-3.0-only.** `@lycoristech/azurapi`
+  is a GPL runtime dependency, so a GPL-incompatible dependency cannot be
+  added.
+- **Never commit game assets.** No ship portraits, skins, chibis, skill icons,
+  equipment icons, or audio. Any future asset cache or offline asset pack lives
+  outside the source repository and is gitignored. Game assets are never GPL
+  project assets.
+- **Never commit personal account data**, screenshots, or exports.
 
 ## Source precedence
 
