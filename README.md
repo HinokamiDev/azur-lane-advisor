@@ -18,12 +18,16 @@ Implemented:
   provenance, conflict / unmatched / invalid-reference reports.
 - Data validation (`npm run data:validate`).
 - Data lookup CLI (`npm run data:lookup`).
+- **Personal Dock tracker** (`npm run account`) — ships, levels, skill levels,
+  observations, changes, and confirmations, stored locally. See
+  [Personal Dock tracker](#personal-dock-tracker).
 
 Not yet implemented:
 
-- Personal account model, account screenshot import, OCR.
+- Equipment, augment, retrofit, affinity, oath, duplicate, and fleet tracking.
+- Account screenshot import, OCR.
 - Recommendation logic, tier lists, fleet construction.
-- Any UI or interactive interface.
+- Any UI or graphical interface.
 
 ## Prerequisites
 
@@ -71,6 +75,84 @@ npm run data:lookup -- id augment <augment-id>
 The lookup reports ambiguity (multiple matches) instead of choosing
 arbitrarily and exits non-zero if a query returns no matches.
 
+## Personal Dock tracker
+
+Track your own ships: which are in your Dock, their level, and their skill
+levels.
+
+> **This is manually observed, last-known information — not a live connection
+> to your game account.** The tracker only knows what you type into it. It
+> never reads, contacts, or logs into Azur Lane.
+
+Personal data is stored **locally**, on your machine only. Default path:
+
+```
+.local/account.json          # gitignored — never commit it
+```
+
+Override with the `AZUR_LANE_ACCOUNT_PATH` environment variable:
+
+```
+AZUR_LANE_ACCOUNT_PATH=/path/to/my-account.json npm run account -- list
+```
+
+### Commands
+
+```
+npm run account -- init                 # create an empty account file (never overwrites)
+npm run account -- add "Belfast"        # add a ship, then prompt for level / skills / date
+npm run account -- edit "Belfast"       # record newly observed values
+npm run account -- show "Belfast"       # last-known state + recent history
+npm run account -- list                 # every ship in your Dock
+npm run account -- confirm "Belfast"    # values are still correct — no change recorded
+```
+
+A ship may be given by name, alias, or canonical id. Ambiguous names are
+rejected with the candidates listed — `Enterprise` matches two real ships, so
+use the canonical id (`npm run account -- add 20212`).
+
+At a prompt, **press Enter to keep the current value**, or enter `-` to clear
+it.
+
+### Observations, changes, and confirmations
+
+The tracker keeps three timestamps apart, because they answer different
+questions:
+
+| Field | Meaning |
+|---|---|
+| `observedAt` | when **you saw** this state in the game |
+| `recordedAt` | when the **tracker wrote** the record |
+| `lastConfirmedAt` | when you last confirmed the values were **still correct without changing them** |
+
+`edit` records a change (with the previous and new values kept in history).
+`confirm` records that nothing changed — it appends a confirmation history
+entry and never fabricates a value change. If you run `edit` and change
+nothing, the tracker writes nothing and points you at `confirm` instead.
+
+History retains when a ship was added, every value change with its previous and
+new value, and every unchanged confirmation.
+
+### Dates
+
+Dates default to **now** if you press Enter. You may also enter a full ISO
+date/time (`2026-07-11T18:30:00Z`) or a date only (`2026-07-11`), which is
+interpreted as **00:00 UTC on that day**. Timestamps are stored as ISO-8601
+UTC instants, so they are timezone-safe.
+
+### What it stores
+
+Personal records reference master data by **canonical id only**. Ship names,
+rarity, skill names, and skill caps are resolved from current master data at
+display time and are never copied into your account file — so
+`npm run data:sync` can refresh master data without rewriting your records.
+If a recorded ship or skill can no longer be resolved, the record is kept and
+shown as unresolved, never deleted.
+
+Skill levels are validated against the skill's real `maxLevel` from master
+data. **Ship level is accepted as any positive integer**: master data defines
+no ship level cap, so the game's cap is deliberately not enforced yet.
+
 ## Verify
 
 ```
@@ -83,6 +165,7 @@ npm run check                 # typecheck + test
 
 | Path | Purpose | Tracked? |
 |------|---------|----------|
+| `src/account/` | Personal Dock domain, storage, JSON adapter, CLI | yes |
 | `src/data-sources/` | Bootstrap + audit + source config | yes |
 | `src/normalization/` | Zod schemas, catalogs, cross-source normalization, writer, sync, validate, lookup | yes |
 | `src/config/` | Typed project configuration | yes |
@@ -94,6 +177,7 @@ npm run check                 # typecheck + test
 | `data/manifests/` | `upstream-sources.json`, `data-audit.json` | yes |
 | `data/samples/upstream/lycoris/` | Verbatim Lycoris samples from the audit | yes |
 | `data/generated/master/` | Normalized master data + reports + manifest | **no** (gitignored) |
+| `.local/` | **Personal account data** — never commit | **no** (gitignored) |
 | `data/cache/` | Reserved | no |
 | `external/` | Read-only shallow / partial clones | no |
 | `.npm-cache/` | Project-local npm cache | no |

@@ -4,6 +4,7 @@ external/
 data/cache/
 data/generated/
 coverage/
+.local/
 .env
 .env.*
 !.env.example

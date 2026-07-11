@@ -16,7 +16,8 @@
     "data:audit": "tsx scripts/data-audit.ts",
     "data:sync": "tsx scripts/data-sync.ts",
     "data:validate": "tsx scripts/data-validate.ts",
-    "data:lookup": "tsx scripts/data-lookup.ts"
+    "data:lookup": "tsx scripts/data-lookup.ts",
+    "account": "tsx scripts/account.ts"
   },
   "dependencies": {
     "@lycoristech/azurapi": "0.1.0",
