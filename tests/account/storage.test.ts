@@ -38,6 +38,7 @@ function docWithShip(level: number): AccountDocument {
         history: [],
       },
     ],
+    reviews: [],
   };
 }
 

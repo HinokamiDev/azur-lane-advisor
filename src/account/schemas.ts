@@ -58,6 +58,12 @@ export const HistoryEntry = z.object({
   observedAt: IsoTimestamp,
   recordedAt: IsoTimestamp,
   changes: z.array(FieldChange),
+  /**
+   * Set when the entry was created during an active review session, so every
+   * operation stays traceable to the pass it belonged to. Absent for entries
+   * made outside a session — including every entry in a pre-review account file.
+   */
+  sessionId: z.string().min(1).optional(),
 });
 export type HistoryEntry = z.infer<typeof HistoryEntry>;
 
@@ -88,12 +94,66 @@ export const DockShip = z.object({
 });
 export type DockShip = z.infer<typeof DockShip>;
 
+/**
+ * How a ship was disposed of during one review session.
+ *
+ * `changed`   — an add or an edit that actually altered a value.
+ * `confirmed` — a confirm: the user checked and nothing had changed.
+ *
+ * A ship appears at most ONCE per session, so reviewing it twice cannot inflate
+ * the reviewed count. If a ship is both changed and confirmed in one session,
+ * `changed` wins — the session did alter it.
+ */
+export const ReviewOutcome = z.enum(["changed", "confirmed"]);
+export type ReviewOutcome = z.infer<typeof ReviewOutcome>;
+
+export const ReviewedShip = z.object({
+  shipId: z.string().min(1),
+  outcome: ReviewOutcome,
+  reviewedAt: IsoTimestamp,
+  /** True when the ship was not in the session's opening snapshot. */
+  addedDuringSession: z.boolean(),
+});
+export type ReviewedShip = z.infer<typeof ReviewedShip>;
+
+/**
+ * One manual pass through the in-game Dock.
+ *
+ * `snapshotShipIds` freezes which personal Dock ships existed when the pass
+ * began — that is the checklist. Ships added mid-session are reviewed but are
+ * NOT retroactively added to the snapshot, so "pending" stays meaningful.
+ *
+ * A session never modifies ship values; it only groups the operations that do.
+ */
+export const ReviewSessionStatus = z.enum(["active", "finished"]);
+export type ReviewSessionStatus = z.infer<typeof ReviewSessionStatus>;
+
+export const ReviewSession = z.object({
+  sessionId: z.string().min(1),
+  status: ReviewSessionStatus,
+  startedAt: IsoTimestamp,
+  finishedAt: IsoTimestamp.nullable(),
+  snapshotShipIds: z.array(z.string().min(1)),
+  reviewed: z.array(ReviewedShip),
+});
+export type ReviewSession = z.infer<typeof ReviewSession>;
+
 export const AccountDocument = z.object({
   schemaVersion: z.literal(ACCOUNT_SCHEMA_VERSION),
   createdAt: IsoTimestamp,
   ships: z.array(DockShip),
+  /**
+   * Additive and defaulted: an account file written before review sessions
+   * existed has no `reviews` key and still loads, at the same schemaVersion.
+   * Finished sessions are retained — never pruned.
+   */
+  reviews: z.array(ReviewSession).default([]),
 });
 export type AccountDocument = z.infer<typeof AccountDocument>;
+
+export function activeSession(doc: AccountDocument): ReviewSession | null {
+  return doc.reviews.find((r) => r.status === "active") ?? null;
+}
 
 /** Loose envelope, parsed first so an unsupported version gets a clear error. */
 export const AccountEnvelope = z.object({
@@ -101,7 +161,7 @@ export const AccountEnvelope = z.object({
 });
 
 export function emptyAccount(createdAt: string): AccountDocument {
-  return { schemaVersion: ACCOUNT_SCHEMA_VERSION, createdAt, ships: [] };
+  return { schemaVersion: ACCOUNT_SCHEMA_VERSION, createdAt, ships: [], reviews: [] };
 }
 
 export function skillField(skillId: string): string {

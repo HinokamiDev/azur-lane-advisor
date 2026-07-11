@@ -9,7 +9,9 @@ export type AccountErrorCode =
   | "ship-not-in-dock"
   | "skill-not-on-ship"
   | "invalid-level"
-  | "invalid-date";
+  | "invalid-date"
+  | "review-already-active"
+  | "no-active-review";
 
 export class AccountError extends Error {
   readonly code: AccountErrorCode;

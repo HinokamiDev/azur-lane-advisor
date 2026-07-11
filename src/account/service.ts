@@ -2,12 +2,16 @@ import { toIsoTimestamp } from "./dates.ts";
 import { AccountError } from "./errors.ts";
 import type { MasterData, MasterShipView } from "./master.ts";
 import {
+  activeSession,
   emptyAccount,
   skillField,
   type AccountDocument,
   type DockShip,
   type FieldChange,
   type HistoryEntry,
+  type ReviewedShip,
+  type ReviewOutcome,
+  type ReviewSession,
   type SkillProgress,
 } from "./schemas.ts";
 import type { AccountStorage } from "./storage.ts";
@@ -31,6 +35,21 @@ export interface ChangeResult {
   readonly changed: boolean;
   readonly changes: readonly FieldChange[];
   readonly entry: DockShip;
+  /** The session this operation was recorded against, if one was active. */
+  readonly sessionId: string | null;
+}
+
+/** Derived view of a session — nothing here is persisted. */
+export interface ReviewSessionSummary {
+  readonly session: ReviewSession;
+  readonly snapshotCount: number;
+  readonly reviewedCount: number;
+  readonly changedCount: number;
+  readonly confirmedCount: number;
+  readonly addedDuringSessionCount: number;
+  /** Snapshot ships that were never reviewed in this session. */
+  readonly pendingShipIds: readonly string[];
+  readonly complete: boolean;
 }
 
 export class AccountService {
@@ -94,6 +113,85 @@ export class AccountService {
     return matches[0]!;
   }
 
+  // ---------- review sessions ----------
+
+  async getActiveReview(): Promise<ReviewSession | null> {
+    const doc = await this.#storage.load();
+    return activeSession(doc);
+  }
+
+  async listReviews(): Promise<readonly ReviewSession[]> {
+    const doc = await this.#storage.load();
+    return doc.reviews;
+  }
+
+  /**
+   * Begin one manual pass through the Dock. Only one session may be active;
+   * the snapshot freezes the checklist of ships to visit.
+   */
+  async startReview(): Promise<ReviewSession> {
+    const doc = await this.#storage.load();
+    const existing = activeSession(doc);
+    if (existing !== null) {
+      throw new AccountError(
+        "review-already-active",
+        `a review session is already active (${existing.sessionId}, started ${existing.startedAt}). ` +
+          `Inspect it with \`npm run account -- review status\`, or close it with \`npm run account -- review finish\`.`,
+      );
+    }
+
+    const session: ReviewSession = {
+      sessionId: this.#newId(),
+      status: "active",
+      startedAt: toIsoTimestamp(this.#now()),
+      finishedAt: null,
+      snapshotShipIds: [...doc.ships.map((s) => s.shipId)].sort((a, b) => a.localeCompare(b)),
+      reviewed: [],
+    };
+
+    await this.#persist({ ...doc, reviews: [...doc.reviews, session] });
+    return session;
+  }
+
+  /**
+   * Close the active session. Unreviewed ships are reported, never touched:
+   * finishing must not confirm or modify anything.
+   */
+  async finishReview(): Promise<ReviewSessionSummary> {
+    const doc = await this.#storage.load();
+    const active = this.#requireActiveReview(doc);
+
+    const finished: ReviewSession = {
+      ...active,
+      status: "finished",
+      finishedAt: toIsoTimestamp(this.#now()),
+    };
+
+    await this.#persist({
+      ...doc,
+      reviews: doc.reviews.map((r) => (r.sessionId === active.sessionId ? finished : r)),
+    });
+    return summarizeReview(finished);
+  }
+
+  async reviewStatus(): Promise<ReviewSessionSummary> {
+    const doc = await this.#storage.load();
+    return summarizeReview(this.#requireActiveReview(doc));
+  }
+
+  #requireActiveReview(doc: AccountDocument): ReviewSession {
+    const active = activeSession(doc);
+    if (active === null) {
+      throw new AccountError(
+        "no-active-review",
+        `no review session is active. Start one with \`npm run account -- review start\`.`,
+      );
+    }
+    return active;
+  }
+
+  // ---------- dock operations ----------
+
   async addShip(shipId: string, progress: ObservedProgress): Promise<ChangeResult> {
     const doc = await this.#storage.load();
     const ship = this.#requireMasterShip(shipId);
@@ -107,6 +205,7 @@ export class AccountService {
 
     validateProgress(ship, progress);
 
+    const session = activeSession(doc);
     const nowIso = toIsoTimestamp(this.#now());
     const observedIso = toIsoTimestamp(progress.observedAt);
     const skills = sortSkills(progress.skills);
@@ -128,24 +227,33 @@ export class AccountService {
       recordedAt: nowIso,
       lastConfirmedAt: null,
       history: [
-        {
-          entryId: this.#newId(),
+        this.#historyEntry({
           kind: "added",
           observedAt: observedIso,
           recordedAt: nowIso,
           changes,
-        },
+          session,
+        }),
       ],
     };
 
-    await this.#save(doc, [...doc.ships, entry]);
-    return { changed: true, changes, entry };
+    // Adding a ship records values, so it counts as `changed` for the session.
+    await this.#persist(
+      withReview(
+        { ...doc, ships: [...doc.ships, entry] },
+        session,
+        shipId,
+        "changed",
+        nowIso,
+      ),
+    );
+    return { changed: true, changes, entry, sessionId: session?.sessionId ?? null };
   }
 
   /**
    * Record newly observed values. If nothing actually changed, NOTHING is
-   * written and `changed` is false — the caller should tell the user to use
-   * `confirm` rather than fabricating an update.
+   * written — no history entry, and the ship is NOT marked reviewed. The caller
+   * should tell the user to use `confirm` rather than fabricating an update.
    */
   async updateShip(shipId: string, progress: ObservedProgress): Promise<ChangeResult> {
     const doc = await this.#storage.load();
@@ -158,9 +266,10 @@ export class AccountService {
     const changes = diffProgress(existing, { level: progress.level, skills });
 
     if (changes.length === 0) {
-      return { changed: false, changes: [], entry: existing };
+      return { changed: false, changes: [], entry: existing, sessionId: null };
     }
 
+    const session = activeSession(doc);
     const nowIso = toIsoTimestamp(this.#now());
     const observedIso = toIsoTimestamp(progress.observedAt);
 
@@ -172,21 +281,26 @@ export class AccountService {
       recordedAt: nowIso,
       history: [
         ...existing.history,
-        {
-          entryId: this.#newId(),
+        this.#historyEntry({
           kind: "updated",
           observedAt: observedIso,
           recordedAt: nowIso,
           changes,
-        },
+          session,
+        }),
       ],
     };
 
-    await this.#save(
-      doc,
-      doc.ships.map((s) => (s.shipId === shipId ? updated : s)),
+    await this.#persist(
+      withReview(
+        { ...doc, ships: doc.ships.map((s) => (s.shipId === shipId ? updated : s)) },
+        session,
+        shipId,
+        "changed",
+        nowIso,
+      ),
     );
-    return { changed: true, changes, entry: updated };
+    return { changed: true, changes, entry: updated, sessionId: session?.sessionId ?? null };
   }
 
   /**
@@ -198,6 +312,7 @@ export class AccountService {
     const doc = await this.#storage.load();
     const existing = this.#requireDockShip(doc, shipId);
 
+    const session = activeSession(doc);
     const nowIso = toIsoTimestamp(this.#now());
     const observedIso = toIsoTimestamp(observedAt);
 
@@ -208,19 +323,24 @@ export class AccountService {
       lastConfirmedAt: nowIso,
       history: [
         ...existing.history,
-        {
-          entryId: this.#newId(),
+        this.#historyEntry({
           kind: "confirmed",
           observedAt: observedIso,
           recordedAt: nowIso,
           changes: [],
-        },
+          session,
+        }),
       ],
     };
 
-    await this.#save(
-      doc,
-      doc.ships.map((s) => (s.shipId === shipId ? confirmed : s)),
+    await this.#persist(
+      withReview(
+        { ...doc, ships: doc.ships.map((s) => (s.shipId === shipId ? confirmed : s)) },
+        session,
+        shipId,
+        "confirmed",
+        nowIso,
+      ),
     );
     return confirmed;
   }
@@ -248,11 +368,81 @@ export class AccountService {
     return entry;
   }
 
-  async #save(doc: AccountDocument, ships: readonly DockShip[]): Promise<void> {
-    // Deterministic ship ordering, independent of insertion order.
-    const sorted = [...ships].sort((a, b) => a.shipId.localeCompare(b.shipId));
-    await this.#storage.save({ ...doc, ships: sorted });
+  #historyEntry(input: {
+    kind: HistoryEntry["kind"];
+    observedAt: string;
+    recordedAt: string;
+    changes: FieldChange[];
+    session: ReviewSession | null;
+  }): HistoryEntry {
+    return {
+      entryId: this.#newId(),
+      kind: input.kind,
+      observedAt: input.observedAt,
+      recordedAt: input.recordedAt,
+      changes: input.changes,
+      // Only present inside a session — keeps pre-review files byte-compatible.
+      ...(input.session !== null ? { sessionId: input.session.sessionId } : {}),
+    };
   }
+
+  async #persist(doc: AccountDocument): Promise<void> {
+    // Deterministic ship ordering, independent of insertion order.
+    const ships = [...doc.ships].sort((a, b) => a.shipId.localeCompare(b.shipId));
+    await this.#storage.save({ ...doc, ships });
+  }
+}
+
+/**
+ * Mark a ship reviewed in the active session, if there is one.
+ *
+ * A ship appears at most once per session, so a second review of the same ship
+ * cannot inflate the count. `changed` beats `confirmed`: once a session altered
+ * a ship, confirming it later does not downgrade it to "unchanged".
+ */
+function withReview(
+  doc: AccountDocument,
+  session: ReviewSession | null,
+  shipId: string,
+  outcome: ReviewOutcome,
+  reviewedAt: string,
+): AccountDocument {
+  if (session === null) return doc;
+
+  const previous = session.reviewed.find((r) => r.shipId === shipId);
+  const entry: ReviewedShip = {
+    shipId,
+    outcome: previous?.outcome === "changed" ? "changed" : outcome,
+    reviewedAt,
+    addedDuringSession:
+      previous?.addedDuringSession ?? !session.snapshotShipIds.includes(shipId),
+  };
+
+  const reviewed = [
+    ...session.reviewed.filter((r) => r.shipId !== shipId),
+    entry,
+  ].sort((a, b) => a.shipId.localeCompare(b.shipId));
+
+  const updated: ReviewSession = { ...session, reviewed };
+  return {
+    ...doc,
+    reviews: doc.reviews.map((r) => (r.sessionId === session.sessionId ? updated : r)),
+  };
+}
+
+export function summarizeReview(session: ReviewSession): ReviewSessionSummary {
+  const reviewedIds = new Set(session.reviewed.map((r) => r.shipId));
+  const pendingShipIds = session.snapshotShipIds.filter((id) => !reviewedIds.has(id));
+  return {
+    session,
+    snapshotCount: session.snapshotShipIds.length,
+    reviewedCount: session.reviewed.length,
+    changedCount: session.reviewed.filter((r) => r.outcome === "changed").length,
+    confirmedCount: session.reviewed.filter((r) => r.outcome === "confirmed").length,
+    addedDuringSessionCount: session.reviewed.filter((r) => r.addedDuringSession).length,
+    pendingShipIds,
+    complete: pendingShipIds.length === 0,
+  };
 }
 
 function sortSkills(skills: readonly SkillProgress[]): SkillProgress[] {

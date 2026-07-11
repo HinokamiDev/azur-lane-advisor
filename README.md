@@ -105,11 +105,20 @@ npm run account -- edit "Belfast"       # record newly observed values
 npm run account -- show "Belfast"       # last-known state + recent history
 npm run account -- list                 # every ship in your Dock
 npm run account -- confirm "Belfast"    # values are still correct — no change recorded
+
+npm run account -- review start         # begin one manual pass through your Dock
+npm run account -- review status        # progress of the active pass
+npm run account -- review finish        # close the pass and summarise it
 ```
 
 A ship may be given by name, alias, or canonical id. Ambiguous names are
-rejected with the candidates listed — `Enterprise` matches two real ships, so
-use the canonical id (`npm run account -- add 20212`).
+rejected with the candidates listed — `Enterprise` matches two real ships
+(`10706`, the super-rare carrier, and `20232`, the elite light cruiser), so it
+must be selected by canonical id:
+
+```
+npm run account -- add 10706            # Enterprise (CV), not the CL
+```
 
 At a prompt, **press Enter to keep the current value**, or enter `-` to clear
 it.
@@ -132,6 +141,47 @@ nothing, the tracker writes nothing and points you at `confirm` instead.
 
 History retains when a ship was added, every value change with its previous and
 new value, and every unchanged confirmation.
+
+### Review sessions
+
+A **review session** is one manual pass through your in-game Dock. It tells you
+which ships you have already checked and which you still have not.
+
+```
+npm run account -- review start        # snapshots the ships currently in your Dock
+npm run account -- edit "Belfast"      # -> recorded in the session as CHANGED
+npm run account -- confirm "Ayanami"   # -> recorded in the session as CONFIRMED UNCHANGED
+npm run account -- review status       # who is done, who is still pending
+npm run account -- review finish       # close the pass, summarise what was covered
+```
+
+Only one session may be active at a time, and it is written to disk
+immediately, so it survives closing the terminal.
+
+`review start` snapshots the ships in your Dock at that moment — that snapshot
+is the checklist. While the session is active, each successful `add`, `edit`,
+or `confirm` marks that ship reviewed:
+
+| Operation | Counted as |
+|---|---|
+| `edit` that actually changed a value | changed |
+| `confirm` | confirmed unchanged |
+| `add` (a new ship, mid-session) | changed, and flagged *added during session* |
+| `edit` that changed nothing, or any rejected operation | **not reviewed at all** |
+
+A ship is counted once no matter how often you touch it. A ship added
+mid-session is reviewed but is **not** added to the checklist retroactively, so
+"pending" keeps meaning "was in your Dock when the pass began and has not been
+looked at".
+
+Finishing a pass with ships still pending is fine — the session stays on record
+as incomplete, and **unreviewed ships are reported but never touched**: nothing
+is confirmed or modified on your behalf. Completed sessions are kept, never
+deleted.
+
+A review session only *groups* operations. It does not replace them:
+`observedAt`, `recordedAt`, and `lastConfirmedAt` keep exactly the meanings
+above, and a change and an unchanged confirmation remain different things.
 
 ### Dates
 

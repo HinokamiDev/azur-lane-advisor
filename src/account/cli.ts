@@ -4,7 +4,12 @@ import { formatTimestamp, parseObservationDate, toIsoTimestamp } from "./dates.t
 import { AccountError } from "./errors.ts";
 import { JsonFileAccountStorage } from "./json-file-storage.ts";
 import { loadMasterData, type MasterData, type MasterShipView } from "./master.ts";
-import { AccountService, describeHistoryEntry, type ObservedProgress } from "./service.ts";
+import {
+  AccountService,
+  describeHistoryEntry,
+  type ObservedProgress,
+  type ReviewSessionSummary,
+} from "./service.ts";
 import { ACCOUNT_PATH_ENV_VAR, resolveAccountPath } from "./storage.ts";
 import type { DockShip, SkillProgress } from "./schemas.ts";
 
@@ -17,6 +22,12 @@ Usage:
   npm run account -- show "Belfast"       show last-known state and recent history
   npm run account -- list                 list every ship in your Dock
   npm run account -- confirm "Belfast"    reconfirm values are still correct (no change)
+
+  npm run account -- review start         begin one manual pass through your Dock
+  npm run account -- review status        progress of the active pass
+  npm run account -- review finish        close the active pass and summarise it
+
+While a review session is active, add/edit/confirm are recorded against it.
 
 A ship may be given by name, alias, or canonical id. If a name is ambiguous
 (e.g. "Enterprise"), the candidates are listed and a canonical id is required.
@@ -114,6 +125,8 @@ export async function runAccountCli(
     switch (command) {
       case "list":
         return await cmdList(service, master, io);
+      case "review":
+        return await cmdReview(service, master, rest[0], io);
       case "add":
       case "edit":
       case "show":
@@ -183,6 +196,7 @@ async function cmdAddOrEdit(
       const result = await service.addShip(ship.id, progress);
       io.out(`\nAdded ${ship.name} to your Dock.\n`);
       printChanges(result.changes, ship, io);
+      printSessionNote(result.sessionId, "changed", io);
       return 0;
     }
 
@@ -193,10 +207,16 @@ async function cmdAddOrEdit(
           `If you checked the game and the values are still correct, run:\n` +
           `  npm run account -- confirm "${ship.name}"\n`,
       );
+      // A no-op edit does not mark the ship reviewed — say so, so the user is
+      // not misled into thinking this counted as a pass over the ship.
+      if ((await service.getActiveReview()) !== null) {
+        io.out(`  (not counted as reviewed in the active session)\n`);
+      }
       return 0;
     }
     io.out(`\nUpdated ${ship.name}:\n`);
     printChanges(result.changes, ship, io);
+    printSessionNote(result.sessionId, "changed", io);
     return 0;
   } finally {
     prompter.close();
@@ -249,6 +269,15 @@ function parseLevel(answer: string, current: number | null): number | null {
     );
   }
   return n;
+}
+
+function printSessionNote(
+  sessionId: string | null,
+  outcome: "changed" | "confirmed unchanged",
+  io: CliIo,
+): void {
+  if (sessionId === null) return;
+  io.out(`  Recorded in review session ${sessionId} as ${outcome}.\n`);
 }
 
 function printChanges(
@@ -397,6 +426,7 @@ async function cmdConfirm(service: AccountService, query: string, io: CliIo): Pr
     prompter.close();
   }
 
+  const active = await service.getActiveReview();
   const entry = await service.confirmShip(ship.id, observedAt);
   io.out(
     `\nConfirmed ${ship.name} unchanged.\n` +
@@ -404,7 +434,96 @@ async function cmdConfirm(service: AccountService, query: string, io: CliIo): Pr
       `  Observed at:    ${formatTimestamp(entry.observedAt)}\n` +
       `  Last confirmed: ${formatTimestamp(entry.lastConfirmedAt)}\n`,
   );
+  printSessionNote(active?.sessionId ?? null, "confirmed unchanged", io);
   return 0;
+}
+
+async function cmdReview(
+  service: AccountService,
+  master: MasterData,
+  sub: string | undefined,
+  io: CliIo,
+): Promise<number> {
+  switch (sub) {
+    case "start": {
+      const session = await service.startReview();
+      io.out(
+        `Started review session ${session.sessionId}\n` +
+          `  Started at: ${formatTimestamp(session.startedAt)}\n` +
+          `  Snapshot:   ${session.snapshotShipIds.length} ship(s) to review\n\n` +
+          `add / edit / confirm are now recorded against this session.\n` +
+          `Check progress with: npm run account -- review status\n`,
+      );
+      return 0;
+    }
+    case "status": {
+      const summary = await service.reviewStatus();
+      printReviewSummary(summary, master, "Active review session", io);
+      return 0;
+    }
+    case "finish": {
+      const summary = await service.finishReview();
+      printReviewSummary(summary, master, "Finished review session", io);
+      if (!summary.complete) {
+        io.out(
+          `\nThis session is INCOMPLETE: ${summary.pendingShipIds.length} ship(s) were never reviewed.\n` +
+            `They were left exactly as they were — nothing was confirmed or modified on your behalf.\n`,
+        );
+      }
+      return 0;
+    }
+    default:
+      io.err(
+        `unknown review subcommand: ${sub ?? "(none)"}\n` +
+          `Use: review start | review status | review finish\n`,
+      );
+      return 2;
+  }
+}
+
+function printReviewSummary(
+  summary: ReviewSessionSummary,
+  master: MasterData,
+  title: string,
+  io: CliIo,
+): void {
+  const s = summary.session;
+  io.out(`${title} ${s.sessionId}\n`);
+  io.out(`  Status:              ${s.status}${summary.complete ? " (complete)" : " (incomplete)"}\n`);
+  io.out(`  Started at:          ${formatTimestamp(s.startedAt)}\n`);
+  if (s.finishedAt !== null) {
+    io.out(`  Finished at:         ${formatTimestamp(s.finishedAt)}\n`);
+  }
+  io.out(`  Ships in snapshot:   ${summary.snapshotCount}\n`);
+  io.out(`  Reviewed:            ${summary.reviewedCount}\n`);
+  io.out(`    changed:           ${summary.changedCount}\n`);
+  io.out(`    confirmed unchanged: ${summary.confirmedCount}\n`);
+  if (summary.addedDuringSessionCount > 0) {
+    io.out(`  Added during session: ${summary.addedDuringSessionCount}\n`);
+  }
+
+  if (summary.reviewedCount > 0) {
+    io.out(`  Reviewed ships:\n`);
+    for (const r of s.reviewed) {
+      const label = r.outcome === "changed" ? "changed  " : "unchanged";
+      const added = r.addedDuringSession ? " (added during session)" : "";
+      io.out(`    ${label}  ${shipLabel(master, r.shipId)}${added}\n`);
+    }
+  }
+
+  io.out(`  Not reviewed (${summary.pendingShipIds.length}):\n`);
+  if (summary.pendingShipIds.length === 0) {
+    io.out(`    (none — every ship in the snapshot was reviewed)\n`);
+  }
+  for (const id of summary.pendingShipIds) {
+    io.out(`    ${shipLabel(master, id)}\n`);
+  }
+}
+
+/** Names come from CURRENT master data; unresolved ids are shown, never dropped. */
+function shipLabel(master: MasterData, shipId: string): string {
+  const ship = master.getShip(shipId);
+  return ship === null ? `UNRESOLVED [${shipId}]` : `${ship.name} [${shipId}]`;
 }
 
 export { toIsoTimestamp };
