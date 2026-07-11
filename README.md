@@ -6,23 +6,24 @@ constructing fleets.
 
 ## Current status
 
-**Phase:** `data-integration`
+**Phase:** `normalization`
 
 Implemented:
 
-- Project scaffold (strict TypeScript, Vitest, Zod)
-- Upstream data-source bootstrap (`npm run data:bootstrap`)
-- Upstream data-source audit (`npm run data:audit`)
-- Pinned source manifest at `data/manifests/upstream-sources.json`
-- Factual per-source audit at `docs/data-source-audit.md` and
-  `data/manifests/data-audit.json`
+- Project scaffold (strict TypeScript, Vitest, Zod).
+- Upstream data-source bootstrap (`npm run data:bootstrap`).
+- Factual per-source audit (`npm run data:audit`).
+- **Normalized master data v1** (`npm run data:sync`) — ships, equipment,
+  skills, augments; canonical IDs, source-ID mapping, field-level
+  provenance, conflict / unmatched / invalid-reference reports.
+- Data validation (`npm run data:validate`).
+- Data lookup CLI (`npm run data:lookup`).
 
 Not yet implemented:
 
-- Normalized master data (ships, equipment, skills, augments, skins…)
-- Personal account model
-- Recommendation logic, tier lists
-- OCR, UI
+- Personal account model, account screenshot import, OCR.
+- Recommendation logic, tier lists, fleet construction.
+- Any UI or interactive interface.
 
 ## Prerequisites
 
@@ -40,77 +41,78 @@ The project uses a **project-local npm cache** (`.npm-cache/`), configured in
 npm install
 ```
 
-## Fetch upstream data sources
+## Data workflow
 
 ```
-npm run data:bootstrap
+npm run data:bootstrap        # fetch or update external/ clones + upstream-sources.json
+npm run data:sync             # regenerate data/generated/master/
+npm run data:validate         # verify generated master data
 ```
 
-Downloads or updates upstream repositories into `external/` using shallow +
-partial + (where configured) sparse clones, then writes
-`data/manifests/upstream-sources.json` with the exact resolved commit hashes
-and disk sizes. Safe to rerun. Fernando is treated as optional and can be
-skipped if its clone fails.
-
-## Audit upstream data
+Optional inspection:
 
 ```
-npm run data:audit
+npm run data:audit            # regenerate the per-source audit + Lycoris samples
 ```
 
-Reads the local clones + installed Lycoris package, generates a
-machine-readable audit at `data/manifests/data-audit.json` and a
-human-readable summary at `docs/data-source-audit.md`, and saves small
-per-ship samples from the Lycoris API under
-`data/samples/upstream/lycoris/`.
+## Lookup CLI
+
+```
+npm run data:lookup -- ship "Belfast"
+npm run data:lookup -- ship "Bel"                    # alias
+npm run data:lookup -- id ship 20212                 # by canonical id
+npm run data:lookup -- id ship 202121                # by AzurLaneTools LB variant id
+npm run data:lookup -- equipment "Beaver Squad Tag"
+npm run data:lookup -- id equipment 500
+npm run data:lookup -- id skill <skill-id>
+npm run data:lookup -- id augment <augment-id>
+```
+
+The lookup reports ambiguity (multiple matches) instead of choosing
+arbitrarily and exits non-zero if a query returns no matches.
 
 ## Verify
 
 ```
 npm run typecheck
 npm run test
-```
-
-Or both together:
-
-```
-npm run check
+npm run check                 # typecheck + test
 ```
 
 ## Directory overview
 
 | Path | Purpose | Tracked? |
 |------|---------|----------|
-| `src/data-sources/` | Bootstrap + audit implementations, source config, Zod schemas | yes |
+| `src/data-sources/` | Bootstrap + audit + source config | yes |
+| `src/normalization/` | Zod schemas, catalogs, cross-source normalization, writer, sync, validate, lookup | yes |
 | `src/config/` | Typed project configuration | yes |
-| `src/normalization/`, `src/provenance/`, `src/validation/` | Empty boundary modules (later phases) | yes |
-| `scripts/` | CLI entry points (`data:bootstrap`, `data:audit`, placeholders) | yes |
+| `src/provenance/`, `src/validation/` | Empty boundary modules for later phases | yes |
+| `scripts/` | CLI entry points | yes |
 | `tests/` | Vitest suites | yes |
-| `docs/` | Architecture, data-source audit | yes |
+| `docs/` | Architecture, per-source audit, master-data + precedence docs | yes |
+| `schemas/` | Reserved | yes |
 | `data/manifests/` | `upstream-sources.json`, `data-audit.json` | yes |
-| `data/samples/upstream/lycoris/` | Small verbatim samples from the Lycoris API | yes |
-| `data/cache/`, `data/generated/` | Reserved for later phases | no |
-| `external/` | Read-only shallow/partial clones of upstream repos | no |
+| `data/samples/upstream/lycoris/` | Verbatim Lycoris samples from the audit | yes |
+| `data/generated/master/` | Normalized master data + reports + manifest | **no** (gitignored) |
+| `data/cache/` | Reserved | no |
+| `external/` | Read-only shallow / partial clones | no |
 | `.npm-cache/` | Project-local npm cache | no |
 
-## Data commands
+## Documentation
 
-Working:
-
-- `npm run data:bootstrap` — fetch/update upstream sources, write source manifest.
-- `npm run data:audit` — inspect actual contents, write audit + samples.
-
-Placeholders (print a not-implemented message, exit non-zero):
-
-- `npm run data:sync`
-- `npm run data:validate`
+- [`docs/architecture.md`](docs/architecture.md) — layered design.
+- [`docs/data-sources.md`](docs/data-sources.md) — pointer + pinned sources.
+- [`docs/data-source-audit.md`](docs/data-source-audit.md) — generated audit.
+- [`docs/master-data.md`](docs/master-data.md) — schemas, canonical-ID policy, provenance, reports.
+- [`docs/source-precedence.md`](docs/source-precedence.md) — per-field source precedence.
 
 ## Current limitations
 
-- No normalized master data has been generated. `docs/data-source-audit.md`
-  reports observed shapes but does not resolve conflicts across sources.
-- `AzurLaneTools EN/GameCfg/` (~180 MB) and `EN/sharecfgdata/` (~156 MB) are
-  intentionally excluded from the sparse checkout. See
-  `docs/data-source-audit.md` for details.
-- No ship / equipment / skin image binaries are downloaded. Sources reference
-  icons and thumbnails by URL or path only.
+- Stat scaling curves and retrofit-node graphs are not generated.
+- `AzurLaneTools EN/GameCfg/` and most of `EN/sharecfgdata/` are still
+  excluded from the sparse checkout (irrelevant to entity normalization).
+- No ship / equipment / skin image binaries are fetched.
+- MrLar's retrofit coverage is not guaranteed to be complete for every
+  in-game retrofit.
+- Lycoris coverage is not the ship-existence oracle: Alsace META is absent.
+- Personal account state is out of scope.

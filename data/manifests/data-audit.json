@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-07-11T12:32:49.072Z",
+  "generatedAt": "2026-07-11T13:01:18.248Z",
   "sources": {
     "lycoris-package": {
       "status": "audited",
@@ -1691,10 +1691,10 @@
     "savedSamples": [
       "data/samples/upstream/lycoris/_meta.json",
       "data/samples/upstream/lycoris/belfast.json",
-      "data/samples/upstream/lycoris/retrofit_candidate_hood.json",
-      "data/samples/upstream/lycoris/mu_series_candidate_akagi_mu.json",
-      "data/samples/upstream/lycoris/research_candidate_neptune.json",
-      "data/samples/upstream/lycoris/collab_candidate_kizuna_ai.json"
+      "data/samples/upstream/lycoris/hood.json",
+      "data/samples/upstream/lycoris/akagi_mu.json",
+      "data/samples/upstream/lycoris/neptune.json",
+      "data/samples/upstream/lycoris/kizuna_ai.json"
     ]
   },
   "crossSource": {

@@ -59,15 +59,21 @@ const FERNANDO_SPARSE_PATHS = [
 ] as const;
 
 // AzurLaneTools sparse selection: EN server only, excluding EN/GameCfg/
-// (180 MB of dungeon/story/buff internals not required for entity audit)
-// and excluding EN/sharecfgdata/ (156 MB of chapter/aircraft/barrage/bullet
-// templates, mostly battle mechanics).
+// (180 MB of dungeon/story/buff internals not required for entity audit),
+// and taking only the specific EN/sharecfgdata/ files required to validate
+// equipment IDs (the rest of sharecfgdata is chapter/aircraft/barrage/bullet
+// battle templates).
 const AZURLANETOOLS_SPARSE_PATHS = [
   "README.md",
   "versions/",
   "EN/buffCfg.json",
   "EN/skillCfg.json",
   "EN/ShareCfg/",
+  "EN/sharecfgdata/equip_data_template.json",
+  "EN/sharecfgdata/equip_data_statistics.json",
+  "EN/sharecfgdata/ship_data_template.json",
+  "EN/sharecfgdata/ship_data_statistics.json",
+  "EN/sharecfgdata/ship_data_breakout.json",
 ] as const;
 
 export const LYCORIS_PACKAGE_NAME = "@lycoristech/azurapi";
@@ -128,7 +134,7 @@ export const SOURCES: readonly SourceConfig[] = [
     packageName: null,
     packageVersion: null,
     notes:
-      "Raw game configuration for the EN server. Only EN/ShareCfg + top-level EN cfg files + versions/ + README are sparse-checked out. EN/GameCfg/ (180 MB) and EN/sharecfgdata/ (156 MB) are excluded to keep disk usage bounded; the audit will note what is not fetched.",
+      "Raw game configuration for the EN server. Sparse-checkout: EN/ShareCfg + top-level EN cfg files + versions/ + README, plus two individual files from EN/sharecfgdata/ (equip_data_template.json, equip_data_statistics.json) needed for equipment ID validation. EN/GameCfg/ (~180 MB) and the remainder of EN/sharecfgdata/ (~150 MB of chapter/aircraft/barrage/bullet templates) are intentionally excluded.",
   },
   {
     name: "fernando-azur-lane",

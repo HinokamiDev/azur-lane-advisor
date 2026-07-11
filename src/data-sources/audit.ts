@@ -523,19 +523,17 @@ function probeLycoris(root: string, log: (line: string) => void): LycorisProbes 
   const byExactName: Record<string, unknown> = {};
   const savedSamples: string[] = [];
 
-  // Candidates chosen after inspecting Lycoris fuzzy-search results:
-  //  - Belfast (base KAN-SEN, well-known)
-  //  - Hood (retrofit example)
-  //  - Akagi μ (Lycoris carries the μ-series; the separate "META Showdown"
-  //    ships e.g. "Alsace META" are NOT present, and we record that fact.)
-  //  - Neptune (Priority Research ship)
-  //  - Kizuna AI (collaboration ship)
+  // Sample queries. Labels are purely the ship name so no variant claim
+  // ("retrofit", "research", "collab", …) is baked into a filename; whether
+  // a ship is actually a retrofit / research / collab / μ-series / META is
+  // derived from structured fields in `src/normalization/normalize.ts`,
+  // never from a name substring or a sample filename.
   const candidates: { label: string; query: string }[] = [
     { label: "belfast", query: "Belfast" },
-    { label: "retrofit_candidate_hood", query: "Hood" },
-    { label: "mu_series_candidate_akagi_mu", query: "Akagi μ" },
-    { label: "research_candidate_neptune", query: "Neptune" },
-    { label: "collab_candidate_kizuna_ai", query: "Kizuna AI" },
+    { label: "hood", query: "Hood" },
+    { label: "akagi_mu", query: "Akagi μ" },
+    { label: "neptune", query: "Neptune" },
+    { label: "kizuna_ai", query: "Kizuna AI" },
   ];
 
   const samplesDir = resolve(root, LYCORIS_SAMPLES_REL);

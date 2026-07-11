@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { projectConfig, ProjectConfig } from "../src/config/index.ts";
-import * as normalization from "../src/normalization/index.ts";
 import * as provenance from "../src/provenance/index.ts";
 import * as validation from "../src/validation/index.ts";
 
@@ -13,8 +12,8 @@ describe("project configuration", () => {
     expect(projectConfig.name).toBe("azur-lane-advisor");
   });
 
-  it("declares the current phase as data-integration", () => {
-    expect(projectConfig.phase).toBe("data-integration");
+  it("declares the current phase as normalization", () => {
+    expect(projectConfig.phase).toBe("normalization");
   });
 
   it("has a non-empty semantic version string", () => {
@@ -25,7 +24,6 @@ describe("project configuration", () => {
 describe("unimplemented boundary modules", () => {
   it("expose no runtime members yet", () => {
     for (const [name, mod] of Object.entries({
-      normalization,
       provenance,
       validation,
     })) {

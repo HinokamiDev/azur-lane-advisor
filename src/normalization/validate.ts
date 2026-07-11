@@ -1,0 +1,253 @@
+import { readFileSync, existsSync } from "node:fs";
+import { resolve } from "node:path";
+import {
+  Augment,
+  ConflictRecord,
+  Equipment,
+  GeneratedManifest,
+  Ship,
+  Skill,
+  SourceName,
+  InvalidReference,
+  UnmatchedRecord,
+} from "./schemas.ts";
+import { MASTER_DIR_REL } from "./sync.ts";
+import { sha256, stringifyDeterministic } from "./writer.ts";
+import { z } from "zod";
+
+export interface ValidateResult {
+  readonly ok: boolean;
+  readonly errors: readonly string[];
+  readonly warnings: readonly string[];
+}
+
+export function validate(projectRoot: string): ValidateResult {
+  const root = resolve(projectRoot, MASTER_DIR_REL);
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  if (!existsSync(root)) {
+    return {
+      ok: false,
+      errors: [`master data directory not found: ${root}. Run \`npm run data:sync\` first.`],
+      warnings: [],
+    };
+  }
+
+  const load = <T>(relPath: string, schema: z.ZodType<T>): T => {
+    const p = resolve(root, relPath);
+    const raw = readFileSync(p, "utf8");
+    return schema.parse(JSON.parse(raw));
+  };
+
+  const ships = load("ships.json", z.array(Ship));
+  const equipment = load("equipment.json", z.array(Equipment));
+  const skills = load("skills.json", z.array(Skill));
+  const augments = load("augments.json", z.array(Augment));
+  const manifest = load("manifest.json", GeneratedManifest);
+  const conflicts = load("reports/conflicts.json", z.array(ConflictRecord));
+  const unmatched = load("reports/unmatched-records.json", z.array(UnmatchedRecord));
+  const invalidRefs = load("reports/invalid-references.json", z.array(InvalidReference));
+  void conflicts;
+  void unmatched;
+
+  // Canonical uniqueness
+  const check = <T extends { id: string }>(arr: T[], label: string) => {
+    const seen = new Set<string>();
+    for (const r of arr) {
+      if (seen.has(r.id)) errors.push(`${label} duplicate canonical id ${r.id}`);
+      seen.add(r.id);
+      if (r.id.trim() === "" || r.id === "NaN" || r.id === "undefined") {
+        errors.push(`${label} has invalid id ${JSON.stringify(r.id)}`);
+      }
+    }
+  };
+  check(ships, "ships");
+  check(equipment, "equipment");
+  check(skills, "skills");
+  check(augments, "augments");
+
+  // Source ID string type check (all optional but every present entry
+  // must be a string or array of strings)
+  const validateSourceIds = <T extends { id: string; sourceIds: { mrlar?: unknown; fernando?: unknown; lycoris?: unknown; azurLaneTools?: unknown } }>(
+    arr: T[],
+    label: string,
+  ) => {
+    for (const r of arr) {
+      for (const key of ["mrlar", "fernando", "lycoris"] as const) {
+        const v = r.sourceIds[key];
+        if (v !== undefined && typeof v !== "string") {
+          errors.push(`${label} ${r.id} sourceIds.${key} not a string`);
+        }
+      }
+      const alt = r.sourceIds.azurLaneTools;
+      if (alt !== undefined) {
+        if (!Array.isArray(alt) || !alt.every((v) => typeof v === "string")) {
+          errors.push(`${label} ${r.id} sourceIds.azurLaneTools not string[]`);
+        }
+      }
+    }
+  };
+  validateSourceIds(ships, "ships");
+  validateSourceIds(equipment, "equipment");
+  validateSourceIds(skills, "skills");
+  validateSourceIds(augments, "augments");
+
+  // Reference integrity
+  const skillIds = new Set(skills.map((s) => s.id));
+  const equipIds = new Set(equipment.map((e) => e.id));
+  const augIds = new Set(augments.map((a) => a.id));
+  const shipIds = new Set(ships.map((s) => s.id));
+  void shipIds;
+
+  for (const ship of ships) {
+    for (const sid of ship.skillIds) {
+      if (!skillIds.has(String(sid))) {
+        // Already surfaced in invalid-references.json; if the report and
+        // the actual data agree we don't add another error here (already
+        // logged by the report loader). But if it's missing from the
+        // report, flag it.
+        if (!invalidRefs.some((r) => r.canonicalId === ship.id && String(r.targetId) === String(sid))) {
+          errors.push(`ship ${ship.id} references unknown skill ${sid} (missing from invalid-references report)`);
+        }
+      }
+    }
+    // Slot defaultEquipmentId points into a separate raw-EN generic-default
+    // ID space and is intentionally not validated against the canonical
+    // player-facing equipment set. See normalize.ts:validateReferences.
+    if (ship.uniqueAugmentId !== null) {
+      const t = String(ship.uniqueAugmentId);
+      if (!augIds.has(t)) {
+        if (!invalidRefs.some((r) => r.canonicalId === ship.id && r.targetType === "augment" && r.targetId === t)) {
+          errors.push(`ship ${ship.id} unique augment ${t} missing from invalid-references report`);
+        }
+      }
+    }
+  }
+
+  // Indexes point to existing entities
+  const shipByName = load("indexes/ship-by-name.json", z.record(z.string(), z.array(z.string())));
+  const shipByAlias = load("indexes/ship-by-alias.json", z.record(z.string(), z.array(z.string())));
+  const shipBySourceId = load(
+    "indexes/ship-by-source-id.json",
+    z.record(z.string(), z.record(z.string(), z.string())),
+  );
+  const equipByName = load("indexes/equipment-by-name.json", z.record(z.string(), z.array(z.string())));
+  const equipBySourceId = load(
+    "indexes/equipment-by-source-id.json",
+    z.record(z.string(), z.record(z.string(), z.string())),
+  );
+
+  for (const [name, ids] of Object.entries(shipByName)) {
+    for (const id of ids) {
+      if (!shipIds.has(id)) errors.push(`ship-by-name[${name}] references unknown ship ${id}`);
+    }
+  }
+  for (const [alias, ids] of Object.entries(shipByAlias)) {
+    for (const id of ids) {
+      if (!shipIds.has(id)) errors.push(`ship-by-alias[${alias}] references unknown ship ${id}`);
+    }
+  }
+  for (const [srcName, mapping] of Object.entries(shipBySourceId)) {
+    for (const [src, canonical] of Object.entries(mapping)) {
+      if (!shipIds.has(canonical)) {
+        errors.push(`ship-by-source-id[${srcName}][${src}] -> unknown canonical ${canonical}`);
+      }
+    }
+  }
+  for (const [name, ids] of Object.entries(equipByName)) {
+    for (const id of ids) {
+      if (!equipIds.has(id)) errors.push(`equipment-by-name[${name}] references unknown ${id}`);
+    }
+  }
+  for (const [srcName, mapping] of Object.entries(equipBySourceId)) {
+    for (const [src, canonical] of Object.entries(mapping)) {
+      if (!equipIds.has(canonical)) {
+        errors.push(`equipment-by-source-id[${srcName}][${src}] -> unknown canonical ${canonical}`);
+      }
+    }
+  }
+
+  // Provenance references only known sources
+  const knownSources = new Set(SourceName.options);
+  const checkProv = <T extends { id: string; provenance: Record<string, Array<{ source: string }>> }>(
+    arr: T[],
+    label: string,
+  ) => {
+    for (const r of arr) {
+      for (const [field, entries] of Object.entries(r.provenance)) {
+        for (const p of entries) {
+          if (!knownSources.has(p.source as z.infer<typeof SourceName>)) {
+            errors.push(`${label} ${r.id} provenance.${field} references unknown source ${p.source}`);
+          }
+        }
+      }
+    }
+  };
+  checkProv(ships, "ships");
+  checkProv(equipment, "equipment");
+  checkProv(skills, "skills");
+  checkProv(augments, "augments");
+
+  // Manifest counts vs actual
+  if (manifest.counts.ships !== ships.length)
+    errors.push(`manifest ships count ${manifest.counts.ships} != ${ships.length}`);
+  if (manifest.counts.equipment !== equipment.length)
+    errors.push(`manifest equipment count ${manifest.counts.equipment} != ${equipment.length}`);
+  if (manifest.counts.skills !== skills.length)
+    errors.push(`manifest skills count ${manifest.counts.skills} != ${skills.length}`);
+  if (manifest.counts.augments !== augments.length)
+    errors.push(`manifest augments count ${manifest.counts.augments} != ${augments.length}`);
+
+  // Manifest hashes match on-disk file bytes
+  for (const f of manifest.files) {
+    const p = resolve(root, f.path);
+    if (!existsSync(p)) {
+      errors.push(`manifest lists missing file ${f.path}`);
+      continue;
+    }
+    const raw = readFileSync(p, "utf8");
+    const actual = sha256(raw);
+    if (actual !== f.sha256) {
+      errors.push(`hash mismatch for ${f.path}: manifest=${f.sha256}, actual=${actual}`);
+    }
+  }
+
+  // No accidental NaN / undefined values
+  const walk = (v: unknown, path: string): void => {
+    if (v === null || v === undefined) {
+      if (v === undefined) errors.push(`undefined found at ${path}`);
+      return;
+    }
+    if (typeof v === "number") {
+      if (Number.isNaN(v)) errors.push(`NaN found at ${path}`);
+      if (!Number.isFinite(v)) errors.push(`non-finite number at ${path}`);
+      return;
+    }
+    if (Array.isArray(v)) {
+      v.forEach((x, i) => walk(x, `${path}[${i}]`));
+      return;
+    }
+    if (typeof v === "object") {
+      for (const [k, val] of Object.entries(v)) walk(val, `${path}.${k}`);
+    }
+  };
+  for (const [label, arr] of Object.entries({
+    ships,
+    equipment,
+    skills,
+    augments,
+  })) {
+    for (const r of arr) walk(r, label + "." + r.id);
+  }
+
+  // Verify determinism by re-serializing manifest and comparing to disk.
+  // If someone hand-edited the manifest, the reserialized version will differ.
+  const rawManifest = readFileSync(resolve(root, "manifest.json"), "utf8");
+  const reserialized = stringifyDeterministic(manifest);
+  if (reserialized !== rawManifest) {
+    warnings.push("manifest.json was not stored in deterministic form (key order or whitespace differs)");
+  }
+
+  return { ok: errors.length === 0, errors, warnings };
+}

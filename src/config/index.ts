@@ -20,5 +20,5 @@ export type ProjectConfig = z.infer<typeof ProjectConfig>;
 export const projectConfig: ProjectConfig = ProjectConfig.parse({
   name: "azur-lane-advisor",
   version: "0.1.0",
-  phase: "data-integration",
+  phase: "normalization",
 });

@@ -13,8 +13,9 @@
     "check": "npm run typecheck && npm run test",
     "data:bootstrap": "tsx scripts/data-bootstrap.ts",
     "data:audit": "tsx scripts/data-audit.ts",
-    "data:sync": "tsx scripts/not-implemented.ts data:sync",
-    "data:validate": "tsx scripts/not-implemented.ts data:validate"
+    "data:sync": "tsx scripts/data-sync.ts",
+    "data:validate": "tsx scripts/data-validate.ts",
+    "data:lookup": "tsx scripts/data-lookup.ts"
   },
   "dependencies": {
     "@lycoristech/azurapi": "0.1.0",
