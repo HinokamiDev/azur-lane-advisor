@@ -251,3 +251,65 @@ describe("boundaries", () => {
     expect(skillCfg!.records).toBe(0);
   });
 });
+
+/* ---------------------------------------------------------------------------
+ * Inferred-effect counting units.
+ * ------------------------------------------------------------------------- */
+
+describe("inferred-effect counting units", () => {
+  const ie = audit.inferredEffects;
+
+  it("reconciles clauses", () => {
+    expect(ie.acceptedClauses + ie.rejectedClauses).toBe(ie.candidateClauses);
+  });
+
+  it("reconciles stat bindings", () => {
+    expect(ie.acceptedStatBindings + ie.rejectedStatBindings).toBe(ie.candidateStatBindings);
+  });
+
+  it("reconciles effects against accepted bindings", () => {
+    expect(ie.acceptedStatBindings - ie.duplicateBindingsSuppressed).toBe(ie.acceptedEffects);
+    expect(ie.acceptedEffects).toBe(skills.flatMap((s) => s.inferredEffects).length);
+  });
+
+  it("keeps clauses and bindings as genuinely DIFFERENT units", () => {
+    // The bug this fixes: the old report added accepted EFFECTS to rejected
+    // CLAUSES and called the sum "candidate clauses". A multi-stat clause emits
+    // several effects, so the two counts cannot be the same number.
+    expect(ie.candidateStatBindings).toBeGreaterThan(ie.candidateClauses);
+    expect(ie.acceptedEffects).toBeGreaterThan(ie.acceptedClauses);
+    expect(ie.effectsPerAcceptedClause).toBeGreaterThan(1);
+  });
+
+  it("ties every rejection reason to the CLAUSE unit", () => {
+    const total = Object.values(ie.rejectionsByReason).reduce((a, b) => a + b, 0);
+    // Rejections are clause-level decisions: they must sum to rejected CLAUSES,
+    // not to rejected bindings.
+    expect(total).toBe(ie.rejectedClauses);
+  });
+
+  it("sums effects-by-stat to the accepted effect count", () => {
+    const total = Object.values(ie.effectsByStat).reduce((a, b) => a + b, 0);
+    expect(total).toBe(ie.acceptedEffects);
+  });
+
+  it("draws every accepted effect from a ship-referential self phrase", () => {
+    const total = Object.values(ie.acceptedBySelfPhrase).reduce((a, b) => a + b, 0);
+    expect(total).toBe(ie.acceptedEffects);
+    // No anaphoric pronoun licenses an effect.
+    for (const phrase of Object.keys(ie.acceptedBySelfPhrase)) {
+      expect(phrase).not.toContain("its own");
+      expect(phrase).not.toContain("her own");
+      expect(phrase).not.toContain("his own");
+      expect(phrase).not.toBe("(unknown)");
+    }
+  });
+
+  it("states that activation is unresolved, prominently", () => {
+    const text = formatAudit(audit);
+    expect(text).toContain('conditionality="unresolved"');
+    expect(text).toContain("NOT extracted");
+    expect(text).toContain("candidate stat bindings");
+    expect(text).toContain("reconciliation");
+  });
+});

@@ -286,13 +286,35 @@ shields, triggers, durations, probabilities and roles are all out of scope.
 {
   "family": "stat-buff",
   "target": "self",
-  "stat": "fp",              // canonical code
-  "parameterIndex": 1,       // -> Skill.parameters[].index
+  "stat": "fp",                     // canonical code
+  "parameterIndex": 1,              // -> Skill.parameters[].index
+  "conditionality": "unresolved",   // activation is NOT understood
   "confidence": "high",
   "source": "description-text",
   "evidence": "Increases this ship's FP by $1"
 }
 ```
+
+### Activation is unresolved, and says so
+
+An extracted effect proves exactly three things: a stat goes **up**, the target
+is **this ship**, and the magnitude is `parameters[parameterIndex]`. It proves
+**nothing** about *when* the buff applies — trigger, probability, duration,
+cooldown and uptime are all still locked in the prose and are interpreted
+nowhere.
+
+`conditionality: "unresolved"` makes that a **positive assertion** rather than an
+absence a consumer could misread. Without it, these two skills would be
+structurally identical:
+
+```text
+"Increases this ship's FP by $1."                                   <- looks permanent
+"Every 20s: 15% chance to increase this ship's FP by $1 for 5s."    <- tiny uptime
+```
+
+Both would simply *lack* trigger fields. The field says outright: **do not assume
+this buff is unconditional or permanent.** It is a single-member enum on purpose;
+a future task that genuinely resolves activation would add members.
 
 **The magnitude is never stored on the effect and never parsed from text.**
 `parameterIndex` points at an existing normalized parameter, so the value at a
@@ -304,10 +326,21 @@ given level is resolved through the structured layer and can never drift from it
 increase[s|d] <SELF> <STAT>[, <STAT>, and <STAT>] by $N
 ```
 
-- **`<SELF>` must be stated outright**: `this ship's`, `own`, `its own`,
-  `her own`, `his own`. A self target is **never** inferred from the absence of
-  another target. A bare anaphoric `its` is rejected — its antecedent is not
-  certain.
+- **`<SELF>` must be stated outright**: only `this ship's` and bare `own`. A self
+  target is **never** inferred from the absence of another target.
+- **Anaphoric possessives are refused.** `its own`, `her own`, `his own` and bare
+  `its` are all rejected as `target-ambiguous`. Resolving which noun a pronoun
+  points at is a general NLP problem this layer will not take on — and the corpus
+  shows the risk is real, not theoretical: **every** occurrence of `its own` /
+  `her own` belongs to a **summon** or an annotation, never to the ship:
+
+  ```text
+  111070  "the alien plant friend ... attacks enemies using ITS OWN equipment"
+  801810  "the Bloody Shadow acts independently and attacks using ITS OWN weapons"
+  14950   "{...|The game incorrectly states she reduces HER OWN SPD.}"
+  ```
+
+  Refusing them costs nothing: they licensed **zero** accepted effects.
 - **A stat list sharing one placeholder is deterministic** and is the only
   multi-stat form that occurs: `"increases this ship's FP, AA, and RLD by $1"`
   yields three effects, each bound to `$1`.
@@ -365,15 +398,37 @@ unambiguous; and no negation applies.
 
 ### Coverage
 
-| Measure | Count |
+**Clauses and stat bindings are different units and never share a counter.** One
+clause can carry several bindings — `"increases this ship's FP, TRP, and RLD by
+$2"` is **1 clause** and **3 bindings**.
+
+| CLAUSE unit — one `increase … by $N` span | Count |
 | --- | ---: |
-| Candidate clauses | 2,186 |
-| **Accepted effects** | **1,319** |
+| Candidate clauses | 1,719 |
+| — accepted | 852 |
+| — rejected | 867 |
+
+| STAT-BINDING unit — one `(stat, parameter)` pair | Count |
+| --- | ---: |
+| Candidate stat bindings | 2,576 |
+| — accepted | 1,333 |
+| — rejected | 1,243 |
+| — duplicates suppressed | 14 |
+| **Accepted effects** (1,333 − 14) | **1,319** |
+| Effects per accepted clause | 1.55 |
+
+| Coverage | Count |
+| --- | ---: |
 | Accepted skills | 728 |
 | Accepted ship-attached skills | 571 (**31.7%** of the 1,801 ship skills) |
-| Rejected candidates | 867 |
 | Bound parameter is `percent` | 1,307 |
 | Bound parameter is `scalar` | 12 |
+
+Everything reconciles: `852 + 867 = 1,719` clauses; `1,333 + 1,243 = 2,576`
+bindings; `1,333 − 14 = 1,319` effects.
+
+Accepted effects by self phrase: `this ship's` **1,317**, `own` **2**. No
+anaphoric pronoun licenses an effect.
 
 Effects by stat: `fp` 379 · `eva` 200 · `aa` 158 · `hit` 153 · `trp` 146 ·
 `rld` 112 · `avi` 91 · `crit_rate` 40 · `asw` 17 · `crit_damage` 14 · `spd` 9.
@@ -381,7 +436,11 @@ No self `hp` buff was found; the vocabulary supports one if it appears.
 
 ### Rejection reasons
 
-| Reason | Count | Real example |
+Every reason is a decision about a **whole clause**, never about a single stat —
+one unrecognized token rejects the entire clause. The counts below therefore sum
+to the 867 rejected **clauses**.
+
+| Reason (unit: clause) | Count | Real example |
 | --- | ---: | --- |
 | `non-self-target` | 312 | `Increases the FP of all DDs in your fleet by $1` |
 | `target-ambiguous` | 294 | `increases the DMG of this ship's next Main Gun volley by $2` |
@@ -403,7 +462,9 @@ is referenced by definition).
 - A **single unrecognized token rejects the whole clause** — `"FP and Spread
   Range by $1"` yields nothing, not even the FP buff. Conservative on purpose.
 - No trigger, duration, cooldown, probability or stacking is interpreted. An
-  effect gated behind `20% chance ... for 8s` looks identical to a permanent one.
+  effect gated behind `20% chance ... for 8s` is structurally identical to a
+  permanent one — which is precisely why every record carries
+  `conditionality: "unresolved"` rather than staying silent.
 - Weapon-scoped and armor-scoped buffs are dropped entirely.
 - Precision is not formally measured. Every accepted clause was eyeballed against
   the real corpus and the grammar is narrow, but no ground truth exists to score

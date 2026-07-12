@@ -119,9 +119,33 @@ export interface RejectedCandidate {
   readonly parameterIndex: number | null;
 }
 
+/**
+ * ONE candidate clause, and what became of it.
+ *
+ * Clauses and effects are DIFFERENT counting units and must never share a
+ * counter: "increases this ship's FP, TRP, and RLD by $2" is ONE clause that
+ * emits THREE effects. Every rejection reason is a decision about a whole
+ * CLAUSE, never about a single stat.
+ */
+export interface CandidateClause {
+  readonly evidence: string;
+  readonly parameterIndex: number;
+  /**
+   * How many stat tokens the clause's phrase splits into, syntactically. Counted
+   * for EVERY candidate — accepted or not — so the two units reconcile.
+   */
+  readonly statTokenCount: number;
+  readonly accepted: boolean;
+  readonly reason: RejectionReason | null;
+  /** Effects this clause actually emitted, after duplicate suppression. */
+  readonly emitted: number;
+}
+
 export interface ExtractionResult {
   readonly effects: InferredEffect[];
   readonly rejected: RejectedCandidate[];
+  /** Every candidate clause, in source order. The audit counts from this. */
+  readonly clauses: CandidateClause[];
 }
 
 /* ---------------------------------------------------------------------------
@@ -139,8 +163,25 @@ export function flattenAnnotations(description: string): string {
   return description.replace(/\{([^{}|]*)\|[^{}]*\}/g, "$1");
 }
 
-/** Markers that state the subject IS this ship. Nothing else counts. */
-const SELF_MARKER = /^(?:this ship's|this ship’s|its own|her own|his own|own)\s+/i;
+/**
+ * Markers that state the subject IS this ship. Nothing else counts.
+ *
+ * `its own` / `her own` / `his own` are DELIBERATELY ABSENT. Their antecedent is
+ * anaphoric and, in this corpus, is essentially never the ship: every real
+ * occurrence belongs to a SUMMON or an annotation —
+ *
+ *   "the alien plant friend ... attacks enemies using ITS OWN equipment"   (111070)
+ *   "the Bloody Shadow acts independently and attacks using ITS OWN weapons" (801810)
+ *   "{... |The game incorrectly states she reduces HER OWN SPD.}"           (14950)
+ *
+ * Resolving which noun a pronoun points at is a general NLP problem this layer
+ * refuses to take on, so the pattern is rejected as `target-ambiguous` instead.
+ * Accepting it costs nothing: it produced ZERO accepted effects.
+ *
+ * Bare `own` is kept: it is elliptical for "this ship's own" and no non-ship
+ * subject precedes it anywhere in the corpus.
+ */
+const SELF_MARKER = /^(?:this ship's|this ship’s|own)\s+/i;
 
 /**
  * Markers that state the subject is someone ELSE. Used only to explain a
@@ -151,6 +192,18 @@ const OTHER_TARGET =
   /\b(fleet|all |your |ally|allies|escort|enemy|enemies|vanguard|main fleet|other ship|the (fp|trp|avi|aa|rld|eva|acc|asw) of)\b/i;
 
 const NEGATION = /\b(decrease[sd]?|reduce[sd]?|lower[sd]?|not)\b/i;
+
+/**
+ * Split a stat phrase into its listed tokens: "FP, TRP, and RLD" -> 3 tokens.
+ * Used both to bind stats AND to count bindings on rejected clauses, so the two
+ * counting units always reconcile.
+ */
+function splitStatTokens(statPhrase: string): string[] {
+  return statPhrase
+    .split(/,|\band\b/i)
+    .map((t) => t.trim().toLowerCase())
+    .filter((t) => t !== "");
+}
 
 /* ---------------------------------------------------------------------------
  * Extraction.
@@ -172,6 +225,7 @@ export function extractSelfStatBuffs(
 ): ExtractionResult {
   const effects: InferredEffect[] = [];
   const rejected: RejectedCandidate[] = [];
+  const clauses: CandidateClause[] = [];
   const seen = new Set<string>();
 
   const text = flattenAnnotations(description);
@@ -184,8 +238,16 @@ export function extractSelfStatBuffs(
     const parameterIndex = Number.parseInt(match[2]!, 10);
     const evidence = match[0]!.trim();
 
+    // Syntactic stat-token count, computed for EVERY candidate so that clause
+    // counts and binding counts reconcile even for rejected clauses. The self
+    // marker, when present, is not a stat token.
+    const selfMatch = SELF_MARKER.exec(span);
+    const statPhrase = selfMatch === null ? span : span.slice(selfMatch[0].length).trim();
+    const statTokenCount = splitStatTokens(statPhrase).length;
+
     const reject = (reason: RejectionReason): void => {
       rejected.push({ reason, evidence, parameterIndex });
+      clauses.push({ evidence, parameterIndex, statTokenCount, accepted: false, reason, emitted: 0 });
     };
 
     // A second "by" inside the span means the clause already bound a magnitude
@@ -203,14 +265,13 @@ export function extractSelfStatBuffs(
       continue;
     }
 
-    // The target must be STATED. Absence of another target is not evidence of self.
-    const selfMatch = SELF_MARKER.exec(span);
+    // The target must be STATED. Absence of another target is not evidence of
+    // self, and an anaphoric pronoun ("its own") is not a statement of it.
     if (selfMatch === null) {
       reject(OTHER_TARGET.test(span) ? "non-self-target" : "target-ambiguous");
       continue;
     }
 
-    const statPhrase = span.slice(selfMatch[0].length).trim();
     if (statPhrase === "") {
       reject("stat-unrecognized");
       continue;
@@ -229,11 +290,7 @@ export function extractSelfStatBuffs(
 
     // Split a list: "FP, TRP, and RLD" -> [fp, trp, rld]. Every listed stat binds
     // to the SAME placeholder.
-    const tokens = statPhrase
-      .split(/,|\band\b/i)
-      .map((t) => t.trim().toLowerCase())
-      .filter((t) => t !== "");
-
+    const tokens = splitStatTokens(statPhrase);
     if (tokens.length === 0) {
       reject("stat-unrecognized");
       continue;
@@ -278,22 +335,37 @@ export function extractSelfStatBuffs(
       continue;
     }
 
+    let emitted = 0;
     for (const stat of stats) {
       // A repeated placeholder must not produce a duplicate effect.
       const key = `${stat}:${parameterIndex}`;
       if (seen.has(key)) continue;
       seen.add(key);
+      emitted += 1;
       effects.push({
         family: "stat-buff",
         target: "self",
         stat,
         parameterIndex,
+        // What the text does NOT resolve. See the schema: this is the whole
+        // point of the field — a consumer must never read the absence of a
+        // trigger as evidence of permanence.
+        conditionality: "unresolved",
         confidence: "high",
         source: "description-text",
         evidence,
       });
     }
+
+    clauses.push({
+      evidence,
+      parameterIndex,
+      statTokenCount,
+      accepted: true,
+      reason: null,
+      emitted,
+    });
   }
 
-  return { effects, rejected };
+  return { effects, rejected, clauses };
 }

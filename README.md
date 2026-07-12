@@ -30,6 +30,9 @@ Implemented:
   **inferred from text, not structured game data** (every record says so), they
   cover only buffs to the ship's **own** stats, and coverage is intentionally
   incomplete — **no inferred effect means "not confident", never "no buff"**.
+  Every record also carries `conditionality: "unresolved"`: the trigger,
+  probability, duration and cooldown are **not** extracted, so a buff must never
+  be read as permanent just because no trigger field is present.
 - **Personal Dock tracker** (`npm run account`) — ships, levels, skill levels,
   observations, changes, and confirmations, stored locally. See
   [Personal Dock tracker](#personal-dock-tracker).

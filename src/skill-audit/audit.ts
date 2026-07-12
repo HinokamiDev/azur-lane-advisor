@@ -102,14 +102,32 @@ export interface ParameterLayerCounts {
  * the English description. Text-derived, deliberately incomplete.
  */
 export interface InferredEffectCounts {
+  /* -- CLAUSE unit: one "increase ... by $N" span in the description. -- */
   readonly candidateClauses: number;
+  readonly acceptedClauses: number;
+  readonly rejectedClauses: number;
+
+  /* -- STAT-BINDING unit: one (stat, parameter) pair. One clause can carry
+        several — "this ship's FP, TRP, and RLD by $2" is 1 clause, 3 bindings. -- */
+  readonly candidateStatBindings: number;
+  readonly acceptedStatBindings: number;
+  readonly rejectedStatBindings: number;
+  /** Bindings on accepted clauses that were suppressed as duplicates. */
+  readonly duplicateBindingsSuppressed: number;
+
+  /** Effects actually emitted (= acceptedStatBindings - duplicates). */
   readonly acceptedEffects: number;
+  /** acceptedEffects / acceptedClauses. */
+  readonly effectsPerAcceptedClause: number;
+
   readonly acceptedSkills: number;
   /** Of the ship-attached skills specifically. */
   readonly acceptedShipSkills: number;
   readonly shipSkillCoveragePercent: number;
-  readonly rejectedCandidates: number;
+  /** Rejections are CLAUSE-level decisions: every reason rejects a whole clause. */
   readonly rejectionsByReason: Readonly<Record<string, number>>;
+  /** Accepted effects grouped by the self phrase the clause used. */
+  readonly acceptedBySelfPhrase: Readonly<Record<string, number>>;
   readonly effectsByStat: Readonly<Record<string, number>>;
   /** How the bound parameter's magnitude is expressed. */
   readonly parameterPercent: number;
@@ -339,6 +357,9 @@ const TEXT_FAMILIES: readonly { family: string; pattern: RegExp }[] = [
 function FACTION_PATTERN(): RegExp {
   return /Eagle Union|Royal Navy|Sakura Empire|Iron Blood|Dragon Empery|Northern Parliament|Iris Libre|Vichya Dominion|Sardegna Empire|Eastern Radiance|Iris Orthodoxy/i;
 }
+
+/** The self phrases the grammar accepts. Used to audit pronoun safety. */
+const SELF_PHRASES = ["this ship's", "this ship\u2019s", "own"] as const;
 
 /** Canonical stat tokens, as they appear in the prose. */
 const STAT_TOKENS = ["FP", "TRP", "AVI", "RLD", "AA", "EVA", "ACC", "HP", "ASW", "SPD"] as const;
@@ -689,13 +710,21 @@ export function auditSkills(projectRoot: string): SkillAudit {
   }
 
   // ---- inferred effects (TEXT-DERIVED) ----
+  //
+  // CLAUSES and STAT BINDINGS are different units and never share a counter.
   const rejectionsByReason: Record<string, number> = {};
   const effectsByStat: Record<string, number> = {};
+  const acceptedBySelfPhrase: Record<string, number> = {};
   const acceptedExamples: string[] = [];
   const rejectedExamples: string[] = [];
   const seenReasonExample = new Set<RejectionReason>();
+
   let candidateClauses = 0;
-  let rejectedCandidates = 0;
+  let acceptedClauses = 0;
+  let rejectedClauses = 0;
+  let candidateStatBindings = 0;
+  let acceptedStatBindings = 0;
+  let rejectedStatBindings = 0;
   let acceptedEffects = 0;
   let acceptedSkills = 0;
   let acceptedShipSkills = 0;
@@ -704,17 +733,22 @@ export function auditSkills(projectRoot: string): SkillAudit {
 
   for (const skill of skills) {
     const extraction = extractSelfStatBuffs(skill.description, skill.parameters);
-    candidateClauses += extraction.effects.length + extraction.rejected.length;
 
-    for (const rejection of extraction.rejected) {
-      rejectedCandidates += 1;
-      rejectionsByReason[rejection.reason] = (rejectionsByReason[rejection.reason] ?? 0) + 1;
-      // One real example per reason, taken deterministically (first encountered).
-      if (!seenReasonExample.has(rejection.reason)) {
-        seenReasonExample.add(rejection.reason);
-        rejectedExamples.push(
-          `[${skill.id}] ${rejection.reason}: "${rejection.evidence}"`,
-        );
+    for (const clause of extraction.clauses) {
+      candidateClauses += 1;
+      candidateStatBindings += clause.statTokenCount;
+      if (clause.accepted) {
+        acceptedClauses += 1;
+        acceptedStatBindings += clause.statTokenCount;
+        acceptedEffects += clause.emitted;
+      } else {
+        rejectedClauses += 1;
+        rejectedStatBindings += clause.statTokenCount;
+        rejectionsByReason[clause.reason!] = (rejectionsByReason[clause.reason!] ?? 0) + 1;
+        if (!seenReasonExample.has(clause.reason!)) {
+          seenReasonExample.add(clause.reason!);
+          rejectedExamples.push(`[${skill.id}] ${clause.reason}: "${clause.evidence}"`);
+        }
       }
     }
 
@@ -729,8 +763,12 @@ export function auditSkills(projectRoot: string): SkillAudit {
     }
 
     for (const effect of skill.inferredEffects) {
-      acceptedEffects += 1;
       effectsByStat[effect.stat] = (effectsByStat[effect.stat] ?? 0) + 1;
+      // Which self phrase licensed this effect — the pronoun-safety measure.
+      const lowered = effect.evidence.toLowerCase();
+      const phrase = SELF_PHRASES.find((p) => lowered.includes(`${p} `)) ?? "(unknown)";
+      acceptedBySelfPhrase[phrase] = (acceptedBySelfPhrase[phrase] ?? 0) + 1;
+
       const parameter = skill.parameters.find((p) => p.index === effect.parameterIndex);
       // Acceptance already guarantees every level is percent or scalar.
       if (parameter?.levels[0]?.kind === "percent") parameterPercent += 1;
@@ -740,15 +778,23 @@ export function auditSkills(projectRoot: string): SkillAudit {
 
   const inferredEffects: InferredEffectCounts = {
     candidateClauses,
+    acceptedClauses,
+    rejectedClauses,
+    candidateStatBindings,
+    acceptedStatBindings,
+    rejectedStatBindings,
+    duplicateBindingsSuppressed: acceptedStatBindings - acceptedEffects,
     acceptedEffects,
+    effectsPerAcceptedClause:
+      acceptedClauses === 0 ? 0 : Math.round((acceptedEffects / acceptedClauses) * 100) / 100,
     acceptedSkills,
     acceptedShipSkills,
     shipSkillCoveragePercent:
       shipSkills.length === 0
         ? 0
         : Math.round((acceptedShipSkills / shipSkills.length) * 1000) / 10,
-    rejectedCandidates,
     rejectionsByReason,
+    acceptedBySelfPhrase,
     effectsByStat,
     parameterPercent,
     parameterScalar,
@@ -891,14 +937,45 @@ export function formatAudit(audit: SkillAudit): string {
   line("  !! Coverage is INTENTIONALLY INCOMPLETE — the extractor rejects rather than guesses.");
   line("  !! The absence of an inferred effect does NOT mean the skill has no buff.");
   line();
+  line("  -- CLAUSE unit (one \"increase ... by $N\" span) --");
   line(`  candidate clauses              ${ie.candidateClauses}`);
-  line(`  accepted effects               ${ie.acceptedEffects}`);
+  line(`    accepted clauses             ${ie.acceptedClauses}`);
+  line(`    rejected clauses             ${ie.rejectedClauses}`);
+  line();
+  line("  -- STAT-BINDING unit (one (stat, parameter) pair) --");
+  line("  A clause can carry several: \"this ship's FP, TRP, and RLD by $2\" is 1 clause, 3 bindings.");
+  line(`  candidate stat bindings        ${ie.candidateStatBindings}`);
+  line(`    accepted stat bindings       ${ie.acceptedStatBindings}`);
+  line(`    rejected stat bindings       ${ie.rejectedStatBindings}`);
+  line(`    duplicates suppressed        ${ie.duplicateBindingsSuppressed}`);
+  line();
+  line(`  ACCEPTED EFFECTS               ${ie.acceptedEffects}`);
+  line(`  effects per accepted clause    ${ie.effectsPerAcceptedClause}`);
+  line();
   line(`  accepted skills                ${ie.acceptedSkills}`);
   line(`  accepted ship-attached skills  ${ie.acceptedShipSkills} (${ie.shipSkillCoveragePercent}% of ship skills)`);
-  line(`  rejected candidates            ${ie.rejectedCandidates}`);
   line(`  stat vocabulary phrases        ${ie.statVocabularySize}`);
   line(`  bound parameter is percent     ${ie.parameterPercent}`);
   line(`  bound parameter is scalar      ${ie.parameterScalar}`);
+  line();
+  line("  reconciliation");
+  line(`    clauses:  ${ie.acceptedClauses} accepted + ${ie.rejectedClauses} rejected = ${ie.candidateClauses}`);
+  line(`    bindings: ${ie.acceptedStatBindings} accepted + ${ie.rejectedStatBindings} rejected = ${ie.candidateStatBindings}`);
+  line(`    effects:  ${ie.acceptedStatBindings} accepted bindings - ${ie.duplicateBindingsSuppressed} duplicates = ${ie.acceptedEffects}`);
+  line();
+  line("  ALL effects carry conditionality=\"unresolved\": trigger, probability,");
+  line("  duration, cooldown and uptime are NOT extracted. Absence of those fields");
+  line("  is NOT evidence that a buff is unconditional or permanent.");
+  line();
+
+  line("  accepted effects by self phrase (pronoun safety)");
+  for (const [phrase, n] of Object.entries(ie.acceptedBySelfPhrase).sort(
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+  )) {
+    line(`    ${phrase.padEnd(16)} ${String(n).padStart(5)}`);
+  }
+  line("    (`its own` / `her own` / `his own` are refused: their antecedent is");
+  line("     anaphoric and in this corpus belongs to a summon, not the ship.)");
   line();
 
   line("  effects by stat");

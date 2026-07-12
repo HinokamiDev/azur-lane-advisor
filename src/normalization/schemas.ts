@@ -286,6 +286,27 @@ export type StatCode = z.infer<typeof StatCode>;
  * Coverage is deliberately incomplete: no inferred effect means "the extractor
  * was not confident", NEVER "this skill has no buff".
  */
+/**
+ * Whether the effect's ACTIVATION is understood. It is not.
+ *
+ * An extracted self stat buff proves exactly three things: a stat goes up, the
+ * target is this ship, and the magnitude is `parameters[parameterIndex]`. It
+ * proves NOTHING about when the buff applies — the trigger, probability,
+ * duration, cooldown and uptime are all still locked in the prose and are not
+ * interpreted anywhere in this pipeline.
+ *
+ * This field exists so that uncertainty is a POSITIVE ASSERTION rather than an
+ * absence a consumer could misread. Without it, a skill that only fires on a
+ * "20% chance ... for 8s" would be indistinguishable from a permanent buff,
+ * because both would simply lack trigger fields. `unresolved` says outright:
+ * do not assume this is unconditional or permanent.
+ *
+ * It is a single-member enum on purpose. A future task that genuinely resolves
+ * activation would add members; until then there is nothing else to say.
+ */
+export const EffectConditionality = z.enum(["unresolved"]);
+export type EffectConditionality = z.infer<typeof EffectConditionality>;
+
 export const InferredEffect = z.object({
   /** Only one family is extracted today. */
   family: z.literal("stat-buff"),
@@ -294,6 +315,11 @@ export const InferredEffect = z.object({
   stat: StatCode,
   /** Refers to `Skill.parameters[].index`. The magnitude lives there, not here. */
   parameterIndex: z.number().int().positive(),
+  /**
+   * ALWAYS `"unresolved"`. Trigger, probability, duration, cooldown and uptime
+   * are NOT extracted. See {@link EffectConditionality}.
+   */
+  conditionality: EffectConditionality,
   confidence: z.literal("high"),
   /** This is an inference from prose, and says so. */
   source: z.literal("description-text"),
