@@ -62,6 +62,19 @@ export interface ApiResult {
 const HISTORY_LIMIT = 8;
 
 /**
+ * Master data and the asset catalog are immutable for the life of the process —
+ * they only change when `data:sync` regenerates them, which is a separate run.
+ *
+ * The cache is per PROCESS, not per instance: parsing 877 ships, 928 items and
+ * 3103 skills is expensive, and an instance-level cache re-did all of it for
+ * every `new AccountApi(...)`. Personal account state is NOT cached here — a
+ * fresh service is still built per request, so `AZUR_LANE_ACCOUNT_PATH` is
+ * always honoured.
+ */
+const MASTER_CACHE = new Map<string, MasterData>();
+const ASSET_CACHE = new Map<string, AssetResolver | null>();
+
+/**
  * Adapts HTTP to the EXISTING account domain.
  *
  * This layer owns no rules: validation, diffing, history, timestamps and atomic
@@ -70,28 +83,33 @@ const HISTORY_LIMIT = 8;
  */
 export class AccountApi {
   readonly #projectRoot: string;
-  #master: MasterData | null = null;
-  #resolver: AssetResolver | null = null;
 
   constructor(projectRoot: string) {
     this.#projectRoot = projectRoot;
   }
 
-  /** Master data and the asset catalog are immutable per process — load once. */
   #masterData(): MasterData {
-    return (this.#master ??= loadMasterData(this.#projectRoot));
+    let master = MASTER_CACHE.get(this.#projectRoot);
+    if (master === undefined) {
+      master = loadMasterData(this.#projectRoot);
+      MASTER_CACHE.set(this.#projectRoot, master);
+    }
+    return master;
   }
 
   #assets(): AssetResolver | null {
-    if (this.#resolver === null) {
+    if (!ASSET_CACHE.has(this.#projectRoot)) {
       try {
-        this.#resolver = new AssetResolver(loadCatalog(resolve(this.#projectRoot, ASSETS_DIR_REL)));
+        ASSET_CACHE.set(
+          this.#projectRoot,
+          new AssetResolver(loadCatalog(resolve(this.#projectRoot, ASSETS_DIR_REL))),
+        );
       } catch {
         // Asset catalog is optional for the account API: skills simply get no icons.
-        return null;
+        ASSET_CACHE.set(this.#projectRoot, null);
       }
     }
-    return this.#resolver;
+    return ASSET_CACHE.get(this.#projectRoot) ?? null;
   }
 
   /** A fresh service per request, so AZUR_LANE_ACCOUNT_PATH is always honoured. */

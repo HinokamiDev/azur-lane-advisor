@@ -45,7 +45,12 @@ class MemoryStorage implements AccountStorage {
   }
 }
 
-let master: MasterData;
+/**
+ * Loaded ONCE per file. Master data is a read-only view and nothing here mutates
+ * it, so re-parsing 877 ships and 928 items for every test only made the suite
+ * slow enough to time out under load.
+ */
+const master: MasterData = loadMasterData(projectRoot);
 let storage: MemoryStorage;
 let clock: Date;
 let idCounter: number;
@@ -60,7 +65,6 @@ function makeService(): AccountService {
 }
 
 beforeEach(async () => {
-  master = loadMasterData(projectRoot);
   storage = new MemoryStorage();
   clock = new Date("2026-07-12T10:00:00.000Z");
   idCounter = 0;

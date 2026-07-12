@@ -31,11 +31,11 @@ Implemented:
   foundation only. See [Fleet formation](#fleet-formation).
 - **Saved manual fleet templates** — fleet CRUD and position assignment in the
   account domain and the local API. See [Saved fleets](#saved-fleets).
+- **Fleets tab** (`npm run web:dev`) — a manual fleet builder in the browser.
+  See [Fleets tab](#fleets-tab).
 
 Not yet implemented:
 
-- **A Fleets browser tab.** Saved fleets exist in the account and API layers
-  only; there is no UI for them yet.
 - Submarine fleet building.
 - Fleet scoring, optimization, recommendations, automatic fleet generation.
 - Augment, retrofit, affinity, oath, and duplicate-ship tracking.
@@ -104,6 +104,28 @@ deleted, moved or repaired. Such a fleet reports `needs-attention`.
 Status is purely structural (`empty`, `incomplete`, `complete`,
 `needs-attention`) and counts only. **There is no scoring, synergy evaluation,
 optimizer or recommendation** — nothing here judges whether a fleet is good.
+
+### Fleets tab
+
+The web UI has a third tab, **Fleets**: a manual fleet builder. You can keep
+**several fleet templates** side by side, create, rename and delete them, and
+edit the selected one.
+
+The editor shows the **six canonical surface positions**, grouped into Main Fleet
+and Vanguard, with the **flagship** marked. Assigning opens a picker of your Dock
+ships, searchable by name, alias or canonical ID. **Only ships the API reports as
+compatible are selectable** — the browser never decides eligibility itself, so a
+vanguard ship is not offered for a main position and a submarine is offered
+nowhere. Ships already used elsewhere in the same fleet, and ships incompatible
+with the position, are reported as counts rather than shown as choices.
+
+**Incomplete fleets are allowed** — a fleet may stay partly filled, or empty.
+There is no Change or Swap: the flow is remove, then assign. A fleet whose stored
+members no longer resolve shows a **Needs attention** banner listing them; nothing
+is silently repaired.
+
+**No scoring or optimizer exists yet.** Status is structural only, and nothing
+recommends or auto-fills a fleet.
 
 ## Prerequisites
 

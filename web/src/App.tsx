@@ -9,6 +9,7 @@ import { Header, type View } from "./components/Header.tsx";
 import { ShipCard } from "./components/ShipCard.tsx";
 import { ShipDetailPanel } from "./components/ShipDetailPanel.tsx";
 import { EquipmentCatalog } from "./components/EquipmentCatalog.tsx";
+import { FleetsView } from "./components/FleetsView.tsx";
 
 type CatalogState =
   | { status: "loading" }
@@ -23,9 +24,10 @@ type AccountState =
 
 export function App(): React.JSX.Element {
   const [view, setView] = useState<View>("ships");
-  /** Equipment is mounted on first visit and then KEPT mounted, so switching
-   *  tabs never loses either catalog's search or scroll position. */
+  /** Equipment and Fleets are mounted on first visit and then KEPT mounted, so
+   *  switching tabs never loses a catalog's search state or an open fleet. */
   const [equipmentVisited, setEquipmentVisited] = useState(false);
+  const [fleetsVisited, setFleetsVisited] = useState(false);
 
   const [catalog, setCatalog] = useState<CatalogState>({ status: "loading" });
   const [account, setAccount] = useState<AccountState>({ status: "loading" });
@@ -99,10 +101,26 @@ export function App(): React.JSX.Element {
 
   const switchView = (next: View): void => {
     if (next === "equipment") setEquipmentVisited(true);
+    if (next === "fleets") setFleetsVisited(true);
     setView(next);
   };
 
   const shipsView = view === "ships";
+
+  /**
+   * Aliases for the fleet ship picker. They are NOT part of the fleet API — they
+   * come from the public ship catalog the Ships tab already loads, so the picker
+   * still searches by name and canonical id if the catalog is unavailable.
+   */
+  const aliasesById = useMemo(() => {
+    const map = new Map<string, readonly string[]>();
+    for (const ship of allShips) map.set(ship.id, ship.aliases);
+    return map;
+  }, [allShips]);
+  const aliasLookup = useCallback(
+    (shipId: string): readonly string[] => aliasesById.get(shipId) ?? [],
+    [aliasesById],
+  );
 
   return (
     <div className="app">
@@ -193,12 +211,19 @@ export function App(): React.JSX.Element {
         </div>
 
         {equipmentVisited ? (
-          <div hidden={shipsView}>
+          <div hidden={view !== "equipment"}>
             <EquipmentCatalog
               query={equipQuery}
               onQueryChange={setEquipQuery}
               onResultCount={setEquipCounts}
             />
+          </div>
+        ) : null}
+
+        {/* A fleet API failure stays inside this view — the catalogs above still render. */}
+        {fleetsVisited ? (
+          <div hidden={view !== "fleets"}>
+            <FleetsView aliases={aliasLookup} />
           </div>
         ) : null}
       </main>

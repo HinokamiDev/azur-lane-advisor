@@ -425,6 +425,15 @@ export const ApiFleetCandidates = z.object({
 });
 export type ApiFleetCandidates = z.infer<typeof ApiFleetCandidates>;
 
+/**
+ * The API's own bound on a fleet name.
+ *
+ * Declared here rather than imported from `src/account/schemas.ts` because this
+ * module is one of the two the BROWSER loads, and the browser must never reach
+ * into the account internals. A test asserts the two constants cannot drift.
+ */
+export const MAX_FLEET_NAME_LENGTH = 60;
+
 /** Name is optional on create: a blank one gets the first free `Fleet N`. */
 export const ApiCreateFleetRequest = z.object({
   name: z.string().optional(),
