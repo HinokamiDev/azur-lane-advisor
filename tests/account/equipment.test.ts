@@ -241,6 +241,7 @@ describe("account file boundaries", () => {
         },
       ],
       assignments: [],
+      fleets: [],
     };
 
     const service = makeService();

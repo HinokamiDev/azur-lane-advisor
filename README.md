@@ -29,11 +29,13 @@ Implemented:
 
 - **Surface fleet formation rules** (`src/fleet/formation.ts`) — the domain
   foundation only. See [Fleet formation](#fleet-formation).
+- **Saved manual fleet templates** — fleet CRUD and position assignment in the
+  account domain and the local API. See [Saved fleets](#saved-fleets).
 
 Not yet implemented:
 
-- Saved fleets, fleet CRUD, a Fleets tab, or any fleet API. The formation rules
-  exist; nothing persists a fleet yet.
+- **A Fleets browser tab.** Saved fleets exist in the account and API layers
+  only; there is no UI for them yet.
 - Submarine fleet building.
 - Fleet scoring, optimization, recommendations, automatic fleet generation.
 - Augment, retrofit, affinity, oath, and duplicate-ship tracking.
@@ -65,6 +67,43 @@ The module is pure formation rules. It has **no** Dock ownership, duplicate-ship
 or occupied-position logic — those belong to a saved-fleet layer that does not
 exist yet. **Submarine fleet building is not implemented**, and there are no
 saved fleets and no fleet UI.
+
+## Saved fleets
+
+**Saved manual fleet templates** now exist in the account domain and the local
+API. A fleet records which of your Dock ships you intend to put in which of the
+**six canonical surface positions**; every assignment is validated against
+`evaluatePlacement`, so a main-fleet ship cannot stand in a vanguard position, a
+vanguard ship cannot stand in a main one, and a submarine cannot stand in either.
+
+Rules:
+
+- A fleet **may remain incomplete**, or completely empty — that is a normal,
+  savable state, not an error.
+- **A ship cannot repeat within one fleet**, and a position holds at most one
+  ship. An occupied position is never silently replaced.
+- **Separate templates may reuse the same ship.** Cross-fleet exclusivity is
+  deliberately not enforced: a template is a plan, not a deployment.
+- Fleet names are trimmed and bounded; they need **not** be unique. A fleet with
+  no name given gets the first free `Fleet N`. Identity is a generated id, so
+  renaming is free.
+
+A fleet stores only `fleetId`, `name`, `members` (`positionId` + `shipId`), and
+timestamps. Names, levels, hulls, portraits, formation sides, position labels and
+loadouts are **never** stored — they all resolve from current master + Dock data
+at read time. Account files written before saved fleets load with `fleets: []`.
+
+Deleting a fleet, or removing a member, touches nothing else: Dock ships,
+progression, inventory and loadouts are all left exactly as they were.
+
+A stored member that no longer resolves — its ship left the Dock, its ship is
+gone from master data, its position is no longer canonical, or its formation side
+no longer suits its position — is **preserved and reported**, never silently
+deleted, moved or repaired. Such a fleet reports `needs-attention`.
+
+Status is purely structural (`empty`, `incomplete`, `complete`,
+`needs-attention`) and counts only. **There is no scoring, synergy evaluation,
+optimizer or recommendation** — nothing here judges whether a fleet is good.
 
 ## Prerequisites
 

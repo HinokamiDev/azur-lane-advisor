@@ -8,18 +8,28 @@ import type {
 } from "./master.ts";
 import { evaluateAssignment, type CompatibilityResult } from "./compatibility.ts";
 import {
+  evaluatePlacement,
+  getSurfacePosition,
+  SURFACE_POSITIONS,
+  type FleetPosition,
+  type PlacementReasonCode,
+} from "../fleet/formation.ts";
+import {
   activeSession,
   emptyAccount,
   skillField,
+  MAX_FLEET_NAME_LENGTH,
   type AccountDocument,
   type DockShip,
   type EquipmentAssignment,
   type EquipmentCopy,
   type FieldChange,
+  type FleetMember,
   type HistoryEntry,
   type ReviewedShip,
   type ReviewOutcome,
   type ReviewSession,
+  type SavedFleet,
   type SkillProgress,
 } from "./schemas.ts";
 import type { AccountStorage } from "./storage.ts";
@@ -90,6 +100,103 @@ export interface SlotCandidates {
   readonly compatible: readonly EquipmentCopy[];
   readonly assignedElsewhere: readonly EquipmentCopy[];
   readonly incompatible: readonly { copy: EquipmentCopy; result: CompatibilityResult }[];
+}
+
+/* ---------------------------------------------------------------------------
+ * Saved fleets.
+ * ------------------------------------------------------------------------- */
+
+/**
+ * Why a Dock ship cannot stand in a fleet position.
+ *
+ * A strict SUPERSET of the formation domain's own codes: those come straight
+ * from `evaluatePlacement` and keep their exact meaning, and the three added
+ * here are the rules that need the ACCOUNT rather than the formation rules.
+ */
+export type FleetPlacementReasonCode =
+  | PlacementReasonCode
+  | "ship-not-in-dock"
+  | "ship-already-in-fleet"
+  | "position-occupied";
+
+export interface FleetPlacementIssue {
+  readonly reason: FleetPlacementReasonCode;
+  /** Human-readable, resolved from CURRENT master data. Never stored. */
+  readonly detail: string;
+}
+
+/** One canonical position of a saved fleet, plus whoever stands in it. */
+export interface FleetSlot {
+  readonly position: FleetPosition;
+  /** Null when nobody is assigned here. */
+  readonly shipId: string | null;
+  /** Null when the slot is empty OR the ship no longer resolves in master data. */
+  readonly ship: MasterShipView | null;
+  /** Null when the slot is empty OR the ship is no longer in the Dock. */
+  readonly dock: DockShip | null;
+  /** How many equipment copies are equipped on this ship right now. */
+  readonly equippedCount: number;
+}
+
+/**
+ * A stored member that no longer makes sense. PRESERVED, never deleted, moved
+ * or repaired — the user's record of intent survives a master-data refresh or a
+ * ship leaving the Dock.
+ */
+export interface UnresolvedFleetMember {
+  readonly member: FleetMember;
+  /** Structured codes, e.g. ship-not-found, ship-not-in-dock, position-not-found. */
+  readonly problems: readonly string[];
+}
+
+/** Purely structural. Nothing here is a judgement about how GOOD a fleet is. */
+export type FleetStatusCode = "empty" | "incomplete" | "complete" | "needs-attention";
+
+export interface FleetStatus {
+  readonly filledPositions: number;
+  readonly emptyPositions: number;
+  readonly mainCount: number;
+  readonly vanguardCount: number;
+  readonly flagshipPresent: boolean;
+  /** All six canonical positions hold a member. */
+  readonly complete: boolean;
+  /** No stored member is unresolved. */
+  readonly valid: boolean;
+  readonly unresolvedCount: number;
+  readonly status: FleetStatusCode;
+}
+
+export interface FleetView {
+  readonly fleet: SavedFleet;
+  /** All six canonical positions, in deterministic order. */
+  readonly slots: readonly FleetSlot[];
+  readonly unresolved: readonly UnresolvedFleetMember[];
+  readonly status: FleetStatus;
+}
+
+/** One Dock ship offered for a fleet position, resolved from CURRENT data. */
+export interface FleetCandidate {
+  readonly shipId: string;
+  readonly ship: MasterShipView;
+  readonly dock: DockShip;
+  readonly equippedCount: number;
+}
+
+/** Dock ships for a position, partitioned. Reasons are preserved, never collapsed. */
+export interface FleetCandidates {
+  readonly position: FleetPosition;
+  readonly compatible: readonly FleetCandidate[];
+  /** Eligible, but already standing somewhere else in THIS fleet. */
+  readonly alreadyUsed: readonly FleetCandidate[];
+  readonly incompatible: readonly {
+    readonly candidate: FleetCandidate;
+    readonly reasons: readonly FleetPlacementIssue[];
+  }[];
+}
+
+export interface FleetPlacementResult {
+  readonly ok: boolean;
+  readonly reasons: readonly FleetPlacementIssue[];
 }
 
 export class AccountService {
@@ -683,6 +790,266 @@ export class AccountService {
     return existing;
   }
 
+  // ---------- saved fleets ----------
+
+  async listFleets(): Promise<readonly SavedFleet[]> {
+    const doc = await this.#storage.load();
+    return doc.fleets;
+  }
+
+  async getFleet(fleetId: string): Promise<SavedFleet> {
+    const doc = await this.#storage.load();
+    return this.#requireFleet(doc, fleetId);
+  }
+
+  /**
+   * Resolve a saved fleet against CURRENT master + Dock data.
+   *
+   * Always returns all six canonical positions in order, filled or not. Stored
+   * members that no longer resolve are reported under `unresolved` rather than
+   * dropped.
+   */
+  async fleetView(fleetId: string): Promise<FleetView> {
+    const doc = await this.#storage.load();
+    return this.#viewFleet(doc, this.#requireFleet(doc, fleetId));
+  }
+
+  async fleetViews(): Promise<readonly FleetView[]> {
+    const doc = await this.#storage.load();
+    return doc.fleets.map((f) => this.#viewFleet(doc, f));
+  }
+
+  /** Create an empty fleet. A blank name gets the first free `Fleet N`. */
+  async createFleet(name?: string | null): Promise<SavedFleet> {
+    const doc = await this.#storage.load();
+    const nowIso = toIsoTimestamp(this.#now());
+
+    const resolved =
+      name === undefined || name === null || name.trim() === ""
+        ? nextDefaultFleetName(doc.fleets)
+        : validateFleetName(name);
+
+    const fleet: SavedFleet = {
+      fleetId: this.#newId(),
+      name: resolved,
+      members: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    await this.#persist({ ...doc, fleets: [...doc.fleets, fleet] });
+    return fleet;
+  }
+
+  /** Change ONLY the name. Members and identity are untouched. */
+  async renameFleet(fleetId: string, name: string): Promise<SavedFleet> {
+    const doc = await this.#storage.load();
+    const fleet = this.#requireFleet(doc, fleetId);
+    const updated: SavedFleet = {
+      ...fleet,
+      name: validateFleetName(name),
+      updatedAt: toIsoTimestamp(this.#now()),
+    };
+
+    await this.#persist({
+      ...doc,
+      fleets: doc.fleets.map((f) => (f.fleetId === fleetId ? updated : f)),
+    });
+    return updated;
+  }
+
+  /**
+   * Delete ONE fleet. A fleet is only a template: nothing else in the account —
+   * Dock ships, progression, inventory, loadouts, other fleets — is touched.
+   */
+  async deleteFleet(fleetId: string): Promise<SavedFleet> {
+    const doc = await this.#storage.load();
+    const fleet = this.#requireFleet(doc, fleetId);
+
+    await this.#persist({
+      ...doc,
+      fleets: doc.fleets.filter((f) => f.fleetId !== fleetId),
+    });
+    return fleet;
+  }
+
+  /** The single authority for "may this Dock ship stand in this position?". */
+  async evaluateFleetPlacement(
+    fleetId: string,
+    positionId: string,
+    shipId: string,
+  ): Promise<FleetPlacementResult> {
+    const doc = await this.#storage.load();
+    const fleet = this.#requireFleet(doc, fleetId);
+    return evaluateFleetPlacement(doc, fleet, positionId, shipId, this.#master);
+  }
+
+  /**
+   * Put ONE Dock ship in ONE canonical position.
+   *
+   * Nothing is written unless the evaluation says yes, so "one ship per fleet"
+   * and "one ship per position" hold by construction. An occupied position is
+   * never silently replaced.
+   */
+  async assignShipToPosition(
+    fleetId: string,
+    positionId: string,
+    shipId: string,
+  ): Promise<SavedFleet> {
+    const doc = await this.#storage.load();
+    const fleet = this.#requireFleet(doc, fleetId);
+
+    const result = evaluateFleetPlacement(doc, fleet, positionId, shipId, this.#master);
+    if (!result.ok) {
+      const first = result.reasons[0]!;
+      throw new AccountError(first.reason, result.reasons.map((r) => r.detail).join(" "));
+    }
+
+    const updated: SavedFleet = {
+      ...fleet,
+      members: [...fleet.members, { positionId, shipId }],
+      updatedAt: toIsoTimestamp(this.#now()),
+    };
+
+    await this.#persist({
+      ...doc,
+      fleets: doc.fleets.map((f) => (f.fleetId === fleetId ? updated : f)),
+    });
+    return updated;
+  }
+
+  /** Clear ONLY this exact position. Every other member is untouched. */
+  async removeShipFromPosition(fleetId: string, positionId: string): Promise<FleetMember> {
+    const doc = await this.#storage.load();
+    const fleet = this.#requireFleet(doc, fleetId);
+
+    const member = fleet.members.find((m) => m.positionId === positionId);
+    if (member === undefined) {
+      throw new AccountError("position-not-found", "That position is already empty.");
+    }
+
+    const updated: SavedFleet = {
+      ...fleet,
+      members: fleet.members.filter((m) => m.positionId !== positionId),
+      updatedAt: toIsoTimestamp(this.#now()),
+    };
+
+    await this.#persist({
+      ...doc,
+      fleets: doc.fleets.map((f) => (f.fleetId === fleetId ? updated : f)),
+    });
+    return member;
+  }
+
+  /**
+   * Dock ships for a position, split into compatible / already-used /
+   * incompatible. ONLY ships in the personal Dock are considered — a fleet is
+   * built from what you own.
+   */
+  async fleetCandidates(fleetId: string, positionId: string): Promise<FleetCandidates> {
+    const doc = await this.#storage.load();
+    const fleet = this.#requireFleet(doc, fleetId);
+
+    const position = getSurfacePosition(positionId);
+    if (position === null) {
+      throw new AccountError("position-not-found", `${positionId} is not a fleet position.`);
+    }
+
+    const compatible: FleetCandidate[] = [];
+    const alreadyUsed: FleetCandidate[] = [];
+    const incompatible: FleetCandidates["incompatible"][number][] = [];
+
+    for (const dock of doc.ships) {
+      const ship = this.#master.getShip(dock.shipId);
+      // A Dock ship whose master record vanished cannot be offered as a choice.
+      if (ship === null) continue;
+
+      const candidate: FleetCandidate = {
+        shipId: dock.shipId,
+        ship,
+        dock,
+        equippedCount: doc.assignments.filter((a) => a.shipId === dock.shipId).length,
+      };
+
+      const result = evaluateFleetPlacement(doc, fleet, positionId, dock.shipId, this.#master);
+      if (result.ok) {
+        compatible.push(candidate);
+        continue;
+      }
+
+      const codes = result.reasons.map((r) => r.reason);
+      // "Already standing elsewhere in this fleet" is its own bucket: the ship
+      // itself fits the position perfectly well.
+      if (
+        codes.includes("ship-already-in-fleet") &&
+        !codes.some((c) => c !== "ship-already-in-fleet" && c !== "position-occupied")
+      ) {
+        alreadyUsed.push(candidate);
+        continue;
+      }
+      incompatible.push({ candidate, reasons: result.reasons });
+    }
+
+    return {
+      position,
+      compatible: sortCandidates(compatible),
+      alreadyUsed: sortCandidates(alreadyUsed),
+      incompatible,
+    };
+  }
+
+  #requireFleet(doc: AccountDocument, fleetId: string): SavedFleet {
+    const fleet = doc.fleets.find((f) => f.fleetId === fleetId);
+    if (!fleet) {
+      throw new AccountError("fleet-not-found", `Fleet ${fleetId} does not exist.`);
+    }
+    return fleet;
+  }
+
+  #viewFleet(doc: AccountDocument, fleet: SavedFleet): FleetView {
+    const equippedCount = (shipId: string): number =>
+      doc.assignments.filter((a) => a.shipId === shipId).length;
+
+    const slots: FleetSlot[] = SURFACE_POSITIONS.map((position) => {
+      const member = fleet.members.find((m) => m.positionId === position.positionId);
+      if (member === undefined) {
+        return { position, shipId: null, ship: null, dock: null, equippedCount: 0 };
+      }
+      const ship = this.#master.getShip(member.shipId);
+      const dock = doc.ships.find((s) => s.shipId === member.shipId) ?? null;
+      return {
+        position,
+        shipId: member.shipId,
+        ship,
+        dock,
+        equippedCount: equippedCount(member.shipId),
+      };
+    });
+
+    // Anything stored that no longer resolves. Reported, never repaired.
+    const unresolved: UnresolvedFleetMember[] = [];
+    for (const member of fleet.members) {
+      const problems: string[] = [];
+      const position = getSurfacePosition(member.positionId);
+      if (position === null) problems.push("position-not-found");
+
+      const ship = this.#master.getShip(member.shipId);
+      if (ship === null) problems.push("ship-not-found");
+      else {
+        if (!doc.ships.some((s) => s.shipId === member.shipId)) problems.push("ship-not-in-dock");
+        // A ship whose formation side no longer suits the position it is stored
+        // in — e.g. master data reclassified its hull.
+        if (position !== null) {
+          const placement = evaluatePlacement({ ship, position });
+          if (!placement.ok) problems.push(...placement.reasons.map((r) => r.reason));
+        }
+      }
+      if (problems.length > 0) unresolved.push({ member, problems });
+    }
+
+    return { fleet, slots, unresolved, status: fleetStatus(slots, unresolved) };
+  }
+
   #requireMasterEquipment(equipmentId: string): MasterEquipmentView {
     const item = this.#master.getEquipment(equipmentId);
     if (!item) {
@@ -751,8 +1118,174 @@ export class AccountService {
         a.slotId.localeCompare(b.slotId) ||
         a.copyId.localeCompare(b.copyId),
     );
-    await this.#storage.save({ ...doc, ships, equipment, assignments });
+    // Fleets sort by (createdAt, fleetId); members by the position's canonical
+    // deployment order, so a saved fleet reads top-to-bottom in fleet order.
+    const fleets = [...doc.fleets]
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.fleetId.localeCompare(b.fleetId))
+      .map((f) => ({
+        ...f,
+        members: [...f.members].sort(
+          (a, b) => positionOrder(a.positionId) - positionOrder(b.positionId),
+        ),
+      }));
+    await this.#storage.save({ ...doc, ships, equipment, assignments, fleets });
   }
+}
+
+/**
+ * Deployment order of a position id. An id that is no longer canonical sorts
+ * last rather than throwing — a stored member must survive being written back.
+ */
+function positionOrder(positionId: string): number {
+  return getSurfacePosition(positionId)?.order ?? Number.MAX_SAFE_INTEGER;
+}
+
+/** Trimmed, non-empty, bounded. Names need NOT be unique. */
+export function validateFleetName(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed === "") {
+    throw new AccountError("invalid-fleet-name", "A fleet name cannot be empty.");
+  }
+  if (trimmed.length > MAX_FLEET_NAME_LENGTH) {
+    throw new AccountError(
+      "invalid-fleet-name",
+      `A fleet name may be at most ${MAX_FLEET_NAME_LENGTH} characters.`,
+    );
+  }
+  return trimmed;
+}
+
+/**
+ * The first FREE `Fleet N`, so deleting "Fleet 2" makes that name available
+ * again rather than counting for ever upwards.
+ */
+export function nextDefaultFleetName(fleets: readonly SavedFleet[]): string {
+  const taken = new Set<number>();
+  for (const f of fleets) {
+    const m = /^Fleet (\d+)$/.exec(f.name);
+    if (m) taken.add(Number(m[1]));
+  }
+  let n = 1;
+  while (taken.has(n)) n += 1;
+  return `Fleet ${n}`;
+}
+
+/**
+ * Compatible candidates are ordered by level (highest first), then English
+ * name, then canonical id — fully deterministic, and never by any subjective
+ * measure of strength. A ship with no recorded level sorts after every ship
+ * that has one.
+ */
+function sortCandidates(candidates: readonly FleetCandidate[]): FleetCandidate[] {
+  return [...candidates].sort(
+    (a, b) =>
+      (b.dock.level ?? -1) - (a.dock.level ?? -1) ||
+      a.ship.name.localeCompare(b.ship.name) ||
+      a.shipId.localeCompare(b.shipId),
+  );
+}
+
+/**
+ * Purely structural. It counts and it checks resolution — it never judges a
+ * fleet's quality, and deliberately has no notion of strong/weak/optimal.
+ */
+function fleetStatus(
+  slots: readonly FleetSlot[],
+  unresolved: readonly UnresolvedFleetMember[],
+): FleetStatus {
+  const filled = slots.filter((s) => s.shipId !== null);
+  const mainCount = filled.filter((s) => s.position.side === "main").length;
+  const vanguardCount = filled.filter((s) => s.position.side === "vanguard").length;
+  const flagshipPresent = filled.some((s) => s.position.isFlagship);
+
+  const filledPositions = filled.length;
+  const complete = filledPositions === slots.length;
+  const valid = unresolved.length === 0;
+
+  const status: FleetStatusCode = !valid
+    ? "needs-attention"
+    : filledPositions === 0
+      ? "empty"
+      : complete
+        ? "complete"
+        : "incomplete";
+
+  return {
+    filledPositions,
+    emptyPositions: slots.length - filledPositions,
+    mainCount,
+    vanguardCount,
+    flagshipPresent,
+    complete,
+    valid,
+    unresolvedCount: unresolved.length,
+    status,
+  };
+}
+
+/**
+ * Can this ship stand in this position of this fleet?
+ *
+ * Formation eligibility is NOT reimplemented here — it is delegated whole to
+ * `evaluatePlacement` in `src/fleet/formation.ts`, which stays the only place
+ * that knows what a formation side means. This function adds only the rules
+ * that need the ACCOUNT: Dock ownership, one-ship-per-fleet, and the
+ * one-ship-per-position rule.
+ *
+ * Checks run in a fixed order so the FIRST reason is always the most
+ * fundamental one, which is the code the API surfaces.
+ */
+function evaluateFleetPlacement(
+  doc: AccountDocument,
+  fleet: SavedFleet,
+  positionId: string,
+  shipId: string,
+  master: MasterData,
+): FleetPlacementResult {
+  const reasons: FleetPlacementIssue[] = [];
+
+  const position = getSurfacePosition(positionId);
+  const ship = master.getShip(shipId);
+
+  // 1-3. Ship in master data, position canonical, side eligible for the position.
+  const placement = evaluatePlacement({ ship, position });
+  reasons.push(...placement.reasons);
+
+  // Without a real ship AND a real position nothing further can be checked.
+  if (ship === null || position === null) {
+    return { ok: false, reasons };
+  }
+
+  // 4. A fleet is built only from ships you actually own.
+  if (!doc.ships.some((s) => s.shipId === shipId)) {
+    reasons.push({
+      reason: "ship-not-in-dock",
+      detail: `${ship.name} is not in your Dock. Add it before putting it in a fleet.`,
+    });
+  }
+
+  // 5. One ship stands in at most ONE position of a given fleet. (It may still
+  //    appear in a DIFFERENT saved fleet — templates are independent.)
+  const elsewhere = fleet.members.find(
+    (m) => m.shipId === shipId && m.positionId !== positionId,
+  );
+  if (elsewhere !== undefined) {
+    reasons.push({
+      reason: "ship-already-in-fleet",
+      detail: `${ship.name} already stands in another position of this fleet.`,
+    });
+  }
+
+  // 6. A position holds at most ONE ship, and is never silently replaced.
+  const occupant = fleet.members.find((m) => m.positionId === positionId);
+  if (occupant !== undefined) {
+    reasons.push({
+      reason: "position-occupied",
+      detail: "That position already holds a ship. Remove it first.",
+    });
+  }
+
+  return { ok: reasons.length === 0, reasons };
 }
 
 /**

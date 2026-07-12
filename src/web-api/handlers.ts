@@ -11,6 +11,7 @@ import {
   type MasterShipView,
 } from "../account/master.ts";
 import { slotLabel } from "../account/compatibility.ts";
+import { positionLabel, type FleetPosition } from "../fleet/formation.ts";
 import { AccountService } from "../account/service.ts";
 import { resolveAccountPath } from "../account/storage.ts";
 import type { DockShip, EquipmentCopy, FieldChange, HistoryEntry } from "../account/schemas.ts";
@@ -27,8 +28,11 @@ import {
 import {
   ApiAddCopiesRequest,
   ApiAssignRequest,
+  ApiAssignShipRequest,
   ApiConfirmRequest,
+  ApiCreateFleetRequest,
   ApiProgressRequest,
+  ApiRenameFleetRequest,
   ApiUpdateCopyRequest,
   type ApiAccountStatus,
   type ApiCandidateCopy,
@@ -36,6 +40,11 @@ import {
   type ApiEquipmentCopy,
   type ApiEquipmentDetail,
   type ApiFieldChange,
+  type ApiFleetCandidates,
+  type ApiFleetDetail,
+  type ApiFleetListResponse,
+  type ApiFleetPosition,
+  type ApiFleetShip,
   type ApiHistoryEntry,
   type ApiInventorySummary,
   type ApiShipDetail,
@@ -468,6 +477,196 @@ export class AccountApi {
     };
   }
 
+  // ---------- saved fleets ----------
+
+  /**
+   * A fleet API call always needs a real account file: a fleet is personal data,
+   * and there is nothing to list, create into, or read without one.
+   */
+  async #fleetService(): Promise<AccountService> {
+    const { service, storage } = this.#service();
+    if (!(await storage.exists())) {
+      await service.init();
+    }
+    return service;
+  }
+
+  /** GET /api/fleets */
+  async listFleets(): Promise<ApiResult> {
+    const { service, storage } = this.#service();
+    if (!(await storage.exists())) {
+      const body: ApiFleetListResponse = { fleets: [] };
+      return { status: 200, body };
+    }
+    const views = await service.fleetViews();
+    const body: ApiFleetListResponse = {
+      fleets: views.map((v) => ({
+        fleetId: v.fleet.fleetId,
+        name: v.fleet.name,
+        status: v.status,
+        createdAt: v.fleet.createdAt,
+        updatedAt: v.fleet.updatedAt,
+      })),
+    };
+    return { status: 200, body };
+  }
+
+  /** POST /api/fleets — the name is optional and validated by the domain. */
+  async createFleet(rawBody: unknown): Promise<ApiResult> {
+    const parsed = ApiCreateFleetRequest.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new AccountError("invalid-fleet-name", "The request body is not a valid fleet.");
+    }
+    const service = await this.#fleetService();
+    const fleet = await service.createFleet(parsed.data.name ?? null);
+    return this.fleetDetail(fleet.fleetId);
+  }
+
+  /** GET /api/fleets/:fleetId */
+  async fleetDetail(fleetId: string): Promise<ApiResult> {
+    const { service, storage } = this.#service();
+    if (!(await storage.exists())) {
+      throw new AccountError("fleet-not-found", `Fleet ${fleetId} does not exist.`);
+    }
+    const view = await service.fleetView(fleetId);
+
+    const body: ApiFleetDetail = {
+      fleetId: view.fleet.fleetId,
+      name: view.fleet.name,
+      slots: view.slots.map((s) => ({
+        position: this.#fleetPosition(s.position),
+        ship:
+          s.shipId === null
+            ? null
+            : this.#fleetShip(s.shipId, s.ship, s.dock, s.equippedCount),
+      })),
+      unresolved: view.unresolved.map((u) => ({
+        positionId: u.member.positionId,
+        shipId: u.member.shipId,
+        problems: [...u.problems],
+      })),
+      status: view.status,
+      createdAt: view.fleet.createdAt,
+      updatedAt: view.fleet.updatedAt,
+    };
+    return { status: 200, body: { fleet: body } };
+  }
+
+  /** PATCH /api/fleets/:fleetId — renames, and nothing else. */
+  async renameFleet(fleetId: string, rawBody: unknown): Promise<ApiResult> {
+    const parsed = ApiRenameFleetRequest.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new AccountError("invalid-fleet-name", "A fleet name is required.");
+    }
+    const service = await this.#fleetService();
+    await service.renameFleet(fleetId, parsed.data.name);
+    return this.fleetDetail(fleetId);
+  }
+
+  /** DELETE /api/fleets/:fleetId — removes ONLY that fleet. */
+  async deleteFleet(fleetId: string): Promise<ApiResult> {
+    const { service, storage } = this.#service();
+    if (!(await storage.exists())) {
+      throw new AccountError("fleet-not-found", `Fleet ${fleetId} does not exist.`);
+    }
+    await service.deleteFleet(fleetId);
+    return this.listFleets();
+  }
+
+  /** GET /api/fleets/:fleetId/positions/:positionId/candidates */
+  async fleetCandidates(fleetId: string, positionId: string): Promise<ApiResult> {
+    const { service, storage } = this.#service();
+    if (!(await storage.exists())) {
+      throw new AccountError("fleet-not-found", `Fleet ${fleetId} does not exist.`);
+    }
+    const c = await service.fleetCandidates(fleetId, positionId);
+
+    const view = (x: { shipId: string; ship: MasterShipView; dock: DockShip; equippedCount: number }) =>
+      this.#fleetShip(x.shipId, x.ship, x.dock, x.equippedCount);
+
+    const body: ApiFleetCandidates = {
+      fleetId,
+      position: this.#fleetPosition(c.position),
+      compatible: c.compatible.map(view),
+      alreadyUsed: c.alreadyUsed.map(view),
+      incompatible: c.incompatible.map((i) => ({
+        ship: view(i.candidate),
+        reasons: i.reasons.map((r) => ({ reason: r.reason, detail: r.detail })),
+      })),
+    };
+    return { status: 200, body };
+  }
+
+  /** POST /api/fleets/:fleetId/positions/:positionId — the domain is the authority. */
+  async assignShipToPosition(
+    fleetId: string,
+    positionId: string,
+    rawBody: unknown,
+  ): Promise<ApiResult> {
+    const parsed = ApiAssignShipRequest.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new AccountError("ship-not-found", "The request body is not a valid assignment.");
+    }
+    const { service, storage } = this.#service();
+    if (!(await storage.exists())) {
+      throw new AccountError("fleet-not-found", `Fleet ${fleetId} does not exist.`);
+    }
+    await service.assignShipToPosition(fleetId, positionId, parsed.data.shipId);
+    return this.fleetDetail(fleetId);
+  }
+
+  /** DELETE /api/fleets/:fleetId/positions/:positionId — clears ONLY that position. */
+  async removeShipFromPosition(fleetId: string, positionId: string): Promise<ApiResult> {
+    const { service, storage } = this.#service();
+    if (!(await storage.exists())) {
+      throw new AccountError("fleet-not-found", `Fleet ${fleetId} does not exist.`);
+    }
+    await service.removeShipFromPosition(fleetId, positionId);
+    return this.fleetDetail(fleetId);
+  }
+
+  #fleetPosition(position: FleetPosition): ApiFleetPosition {
+    return {
+      positionId: position.positionId,
+      order: position.order,
+      side: position.side,
+      isFlagship: position.isFlagship,
+      // Derived from the canonical id — never a stored display string.
+      label: positionLabel(position.positionId),
+    };
+  }
+
+  /**
+   * Resolve one fleet ship for display. Every field here comes from CURRENT
+   * master + Dock data; none of it is stored in the account file.
+   */
+  #fleetShip(
+    shipId: string,
+    ship: MasterShipView | null,
+    dock: DockShip | null,
+    equippedCount: number,
+  ): ApiFleetShip {
+    const assets = this.#assets();
+    return {
+      shipId,
+      // An unresolved ship keeps its identity rather than vanishing.
+      name: ship?.name ?? null,
+      hull: ship === null ? null : hullDisplay(ship.hullType),
+      formationSide: ship?.formationSide ?? null,
+      rarity: ship === null ? null : rarityDisplay(ship.rarity),
+      level: dock?.level ?? null,
+      inDock: dock !== null,
+      equippedCount,
+      portraits:
+        assets === null
+          ? []
+          : [
+              ...assets.shipThumbnails(shipId).map((c) => c.url),
+              ...assets.shipPaintings(shipId).map((c) => c.url),
+            ],
+    };
+  }
+
   #requireMasterEquipment(equipmentId: string): MasterEquipmentView {
     const item = this.#masterData().getEquipment(equipmentId);
     if (item === null) {
@@ -576,9 +775,13 @@ export function statusForError(code: string): number {
     case "equipment-not-found":
     case "equipment-copy-not-found":
     case "assignment-not-found":
+    case "fleet-not-found":
+    case "position-not-found":
       return 404;
     case "ship-already-in-dock":
     case "copy-is-equipped":
+    case "ship-already-in-fleet":
+    case "position-occupied":
       return 409;
     case "skill-not-on-ship":
     case "invalid-level":
@@ -587,6 +790,13 @@ export function statusForError(code: string): number {
     case "invalid-copy-count":
     case "ambiguous-ship":
     case "incompatible-assignment":
+    case "invalid-fleet-name":
+    // A ship that simply may not stand there — a client error, not a conflict.
+    case "main-fleet-required":
+    case "vanguard-required":
+    case "submarine-not-supported":
+    case "formation-side-unsupported":
+    case "formation-side-unknown":
       return 400;
     case "malformed-account-file":
     case "unsupported-schema-version":

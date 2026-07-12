@@ -311,3 +311,132 @@ export const ApiCopyAssignment = z.object({
   slotPosition: z.number().int().nullable(),
 });
 export type ApiCopyAssignment = z.infer<typeof ApiCopyAssignment>;
+
+/* ---------------------------------------------------------------------------
+ * Saved fleets — manual surface fleet templates.
+ *
+ * Responses resolve display data (name, level, hull, portraits, loadout count)
+ * from CURRENT master + Dock data. NONE of it is stored in the account file,
+ * which holds only ids and timestamps.
+ * ------------------------------------------------------------------------- */
+
+export const ApiFleetStatusCode = z.enum(["empty", "incomplete", "complete", "needs-attention"]);
+export type ApiFleetStatusCode = z.infer<typeof ApiFleetStatusCode>;
+
+/** Structural only. Never a judgement of quality. */
+export const ApiFleetStatus = z.object({
+  filledPositions: z.number().int().nonnegative(),
+  emptyPositions: z.number().int().nonnegative(),
+  mainCount: z.number().int().nonnegative(),
+  vanguardCount: z.number().int().nonnegative(),
+  flagshipPresent: z.boolean(),
+  complete: z.boolean(),
+  valid: z.boolean(),
+  unresolvedCount: z.number().int().nonnegative(),
+  status: ApiFleetStatusCode,
+});
+export type ApiFleetStatus = z.infer<typeof ApiFleetStatus>;
+
+export const ApiFleetSummary = z.object({
+  fleetId: z.string().min(1),
+  name: z.string().min(1),
+  status: ApiFleetStatus,
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+});
+export type ApiFleetSummary = z.infer<typeof ApiFleetSummary>;
+
+export const ApiFleetListResponse = z.object({ fleets: z.array(ApiFleetSummary) });
+export type ApiFleetListResponse = z.infer<typeof ApiFleetListResponse>;
+
+/** One canonical position, from `src/fleet/formation.ts`. */
+export const ApiFleetPosition = z.object({
+  positionId: z.string().min(1),
+  order: z.number().int().positive(),
+  side: z.enum(["main", "vanguard"]),
+  isFlagship: z.boolean(),
+  /** Derived from the canonical id — never a stored string. */
+  label: z.string().min(1),
+});
+export type ApiFleetPosition = z.infer<typeof ApiFleetPosition>;
+
+/** A Dock ship as a fleet member or candidate, resolved live. */
+export const ApiFleetShip = z.object({
+  shipId: z.string().min(1),
+  /** Null when the ship no longer resolves in current master data. */
+  name: z.string().nullable(),
+  hull: z.string().nullable(),
+  formationSide: z.string().nullable(),
+  rarity: z.string().nullable(),
+  /** Null when the ship is not (or no longer) in the Dock. */
+  level: z.number().int().nullable(),
+  inDock: z.boolean(),
+  /** How many equipment copies are equipped on this ship right now. */
+  equippedCount: z.number().int().nonnegative(),
+  portraits: z.array(z.string().url()),
+});
+export type ApiFleetShip = z.infer<typeof ApiFleetShip>;
+
+export const ApiFleetSlot = z.object({
+  position: ApiFleetPosition,
+  /** Null when the position is empty. */
+  ship: ApiFleetShip.nullable(),
+});
+export type ApiFleetSlot = z.infer<typeof ApiFleetSlot>;
+
+/** A stored member that no longer resolves. Preserved, never deleted. */
+export const ApiUnresolvedFleetMember = z.object({
+  positionId: z.string().min(1),
+  shipId: z.string().min(1),
+  problems: z.array(z.string()),
+});
+export type ApiUnresolvedFleetMember = z.infer<typeof ApiUnresolvedFleetMember>;
+
+export const ApiFleetDetail = z.object({
+  fleetId: z.string().min(1),
+  name: z.string().min(1),
+  /** All six canonical positions, in deployment order — filled or not. */
+  slots: z.array(ApiFleetSlot),
+  unresolved: z.array(ApiUnresolvedFleetMember),
+  status: ApiFleetStatus,
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+});
+export type ApiFleetDetail = z.infer<typeof ApiFleetDetail>;
+
+export const ApiFleetDetailResponse = z.object({ fleet: ApiFleetDetail });
+export type ApiFleetDetailResponse = z.infer<typeof ApiFleetDetailResponse>;
+
+export const ApiIncompatibleFleetShip = z.object({
+  ship: ApiFleetShip,
+  /** Structured reasons — preserved even when a UI only shows a count. */
+  reasons: z.array(z.object({ reason: z.string().min(1), detail: z.string().min(1) })),
+});
+export type ApiIncompatibleFleetShip = z.infer<typeof ApiIncompatibleFleetShip>;
+
+export const ApiFleetCandidates = z.object({
+  fleetId: z.string().min(1),
+  position: ApiFleetPosition,
+  /** Ordered by level desc, then English name, then canonical id. */
+  compatible: z.array(ApiFleetShip),
+  /** Eligible, but already standing elsewhere in THIS fleet. */
+  alreadyUsed: z.array(ApiFleetShip),
+  incompatible: z.array(ApiIncompatibleFleetShip),
+});
+export type ApiFleetCandidates = z.infer<typeof ApiFleetCandidates>;
+
+/** Name is optional on create: a blank one gets the first free `Fleet N`. */
+export const ApiCreateFleetRequest = z.object({
+  name: z.string().optional(),
+});
+export type ApiCreateFleetRequest = z.infer<typeof ApiCreateFleetRequest>;
+
+export const ApiRenameFleetRequest = z.object({
+  name: z.string(),
+});
+export type ApiRenameFleetRequest = z.infer<typeof ApiRenameFleetRequest>;
+
+export const ApiAssignShipRequest = z.object({
+  shipId: z.string().min(1),
+});
+export type ApiAssignShipRequest = z.infer<typeof ApiAssignShipRequest>;

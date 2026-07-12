@@ -41,6 +41,7 @@ function docWithShip(level: number): AccountDocument {
     reviews: [],
     equipment: [],
     assignments: [],
+    fleets: [],
   };
 }
 

@@ -142,6 +142,70 @@ export function accountApiPlugin(projectRoot: string): Plugin {
       return;
     }
 
+    // ---- saved fleets ----
+    //
+    // Ordered most-specific first. The collection route is an exact match, and
+    // the position routes carry extra segments, so none of these can shadow
+    // `/api/fleets/:fleetId`.
+
+    if (path === `${API_BASE}/fleets` && method === "GET") {
+      const r = await api.listFleets();
+      sendJson(res, r.status, r.body);
+      return;
+    }
+
+    if (path === `${API_BASE}/fleets` && method === "POST") {
+      const r = await api.createFleet(await readJsonBody(req));
+      sendJson(res, r.status, r.body);
+      return;
+    }
+
+    const fleetCandidates = /^\/api\/fleets\/([^/]+)\/positions\/([^/]+)\/candidates$/.exec(path);
+    if (fleetCandidates && method === "GET") {
+      const r = await api.fleetCandidates(
+        decodeURIComponent(fleetCandidates[1]!),
+        decodeURIComponent(fleetCandidates[2]!),
+      );
+      sendJson(res, r.status, r.body);
+      return;
+    }
+
+    const fleetPosition = /^\/api\/fleets\/([^/]+)\/positions\/([^/]+)$/.exec(path);
+    if (fleetPosition && method === "POST") {
+      const r = await api.assignShipToPosition(
+        decodeURIComponent(fleetPosition[1]!),
+        decodeURIComponent(fleetPosition[2]!),
+        await readJsonBody(req),
+      );
+      sendJson(res, r.status, r.body);
+      return;
+    }
+    if (fleetPosition && method === "DELETE") {
+      const r = await api.removeShipFromPosition(
+        decodeURIComponent(fleetPosition[1]!),
+        decodeURIComponent(fleetPosition[2]!),
+      );
+      sendJson(res, r.status, r.body);
+      return;
+    }
+
+    const fleet = /^\/api\/fleets\/([^/]+)$/.exec(path);
+    if (fleet && method === "GET") {
+      const r = await api.fleetDetail(decodeURIComponent(fleet[1]!));
+      sendJson(res, r.status, r.body);
+      return;
+    }
+    if (fleet && method === "PATCH") {
+      const r = await api.renameFleet(decodeURIComponent(fleet[1]!), await readJsonBody(req));
+      sendJson(res, r.status, r.body);
+      return;
+    }
+    if (fleet && method === "DELETE") {
+      const r = await api.deleteFleet(decodeURIComponent(fleet[1]!));
+      sendJson(res, r.status, r.body);
+      return;
+    }
+
     // ---- equipment inventory ----
 
     if (path === `${API_BASE}/equipment/inventory` && method === "GET") {

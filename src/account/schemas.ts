@@ -185,6 +185,41 @@ export const EquipmentAssignment = z.object({
 });
 export type EquipmentAssignment = z.infer<typeof EquipmentAssignment>;
 
+/**
+ * A saved fleet is a TEMPLATE, not a game state: it records which of your Dock
+ * ships you intend to put in which canonical position.
+ *
+ * Personal/reference data only — the canonical `shipId` and the canonical
+ * `positionId` from `src/fleet/formation.ts`. Ship name, level, hull, rarity,
+ * portrait, formation side, equipment and the position's display label are
+ * NEVER stored: they all resolve from current master + Dock data at read time.
+ */
+export const FleetMember = z.object({
+  /** One of the canonical six surface position ids. Validated on write, not on load. */
+  positionId: z.string().min(1),
+  shipId: z.string().min(1),
+});
+export type FleetMember = z.infer<typeof FleetMember>;
+
+/** Trimmed, non-empty, and bounded — a name is a label, not a document. */
+export const MAX_FLEET_NAME_LENGTH = 60;
+
+export const SavedFleet = z.object({
+  /** Stable generated identity. Never derived from the name, so renaming is free. */
+  fleetId: z.string().min(1),
+  name: z.string().min(1).max(MAX_FLEET_NAME_LENGTH),
+  /**
+   * May be empty, and may be partially filled — an incomplete fleet is a normal,
+   * savable state. At most one member per position, and no ship twice, are
+   * enforced on WRITE in service.ts. A stored member that no longer resolves is
+   * kept and reported, never silently dropped.
+   */
+  members: z.array(FleetMember),
+  createdAt: IsoTimestamp,
+  updatedAt: IsoTimestamp,
+});
+export type SavedFleet = z.infer<typeof SavedFleet>;
+
 export const AccountDocument = z.object({
   schemaVersion: z.literal(ACCOUNT_SCHEMA_VERSION),
   createdAt: IsoTimestamp,
@@ -207,6 +242,13 @@ export const AccountDocument = z.object({
    * loads, at the same schemaVersion. Ship and inventory data are untouched.
    */
   assignments: z.array(EquipmentAssignment).default([]),
+  /**
+   * Additive and defaulted, exactly like `reviews`, `equipment` and
+   * `assignments`: an account file written before saved fleets existed has no
+   * `fleets` key and still loads, at the same schemaVersion. Ship, inventory
+   * and loadout data are untouched.
+   */
+  fleets: z.array(SavedFleet).default([]),
 });
 export type AccountDocument = z.infer<typeof AccountDocument>;
 
@@ -227,6 +269,7 @@ export function emptyAccount(createdAt: string): AccountDocument {
     reviews: [],
     equipment: [],
     assignments: [],
+    fleets: [],
   };
 }
 
