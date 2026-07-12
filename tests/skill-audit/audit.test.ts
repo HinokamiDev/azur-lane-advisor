@@ -293,9 +293,11 @@ describe("inferred-effect counting units", () => {
     expect(total).toBe(ie.acceptedEffects);
   });
 
-  it("draws every accepted effect from a ship-referential self phrase", () => {
+  it("draws every SELF effect from a ship-referential self phrase", () => {
+    // Group effects have no self phrase, so this reconciles against the SELF
+    // effects, not against every accepted effect.
     const total = Object.values(ie.acceptedBySelfPhrase).reduce((a, b) => a + b, 0);
-    expect(total).toBe(ie.acceptedEffects);
+    expect(total).toBe(ie.acceptedEffectsByTargetKind["self"]);
     // No anaphoric pronoun licenses an effect.
     for (const phrase of Object.keys(ie.acceptedBySelfPhrase)) {
       expect(phrase).not.toContain("its own");

@@ -25,7 +25,8 @@ data/generated/master/
 │   ├── unmatched-records.json    # source records that could not be joined
 │   ├── invalid-references.json   # broken canonical references (see below)
 │   ├── coverage.json             # per-source join coverage + classification counts
-│   └── id-mapping.json           # canonical id -> full sourceIds for every entity
+│   ├── id-mapping.json           # canonical id -> full sourceIds for every entity
+│   └── skill-effect-coverage.json # EVERY stat-buff candidate clause, accepted or not
 └── manifest.json                 # schema version, source pins, counts, sha256 hashes
 ```
 
@@ -159,6 +160,32 @@ conflict has a `kind`:
 
 Each conflict record includes both source values so the disagreement can be
 inspected without loading the upstream repositories.
+
+## Extraction coverage ledger
+
+`reports/skill-effect-coverage.json` applies the same principle as conflicts —
+**nothing is silently resolved, and nothing is silently dropped** — to inferred
+skill effects.
+
+`Skill.inferredEffects` is read out of English prose, and the extractor rejects
+rather than guesses. That policy has a trap: once the effect list is the only
+artifact, **a rejection is indistinguishable from an absence**. A clause the
+extractor silently failed to match and one it consciously declined to model look
+identical, and a coverage gap becomes an invisible coverage gap.
+
+So every stat-buff candidate clause in the corpus is written down, in exactly one
+disposition:
+
+- `accepted` — an inferred effect was emitted (`self`, `fleet-all`, `fleet-hull`).
+- `deferred-known` — a **recognized** target/effect family we do not emit yet.
+  Records evidence, skill id, family, target family, rejection reason, every
+  blocker, and a **recommended future extractor**.
+- `unclassified` — could not be reliably categorized. Kept, never swept into a
+  plausible family.
+
+`accepted + deferred-known + unclassified == candidate clauses`, and the audit
+(`npm run skills:audit`) re-scans the descriptions independently to prove that no
+candidate phrase disappeared. See `docs/skill-data-audit.md`.
 
 ## Reference validation
 

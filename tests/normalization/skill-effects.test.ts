@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
-  extractSelfStatBuffs,
+  extractStatBuffs,
   flattenAnnotations,
   statVocabulary,
 } from "../../src/normalization/skill-effects.ts";
@@ -40,11 +40,11 @@ const onePercent = (description: string): SkillParameter[] =>
 describe("accepted self stat buffs", () => {
   it("extracts \"this ship's FP by $1\"", () => {
     const d = "Increases this ship's FP by $1.";
-    const { effects } = extractSelfStatBuffs(d, onePercent(d));
+    const { effects } = extractStatBuffs(d, onePercent(d));
     expect(effects).toHaveLength(1);
     expect(effects[0]).toMatchObject({
       family: "stat-buff",
-      target: "self",
+      target: { kind: "self" },
       stat: "fp",
       parameterIndex: 1,
       // Activation is NOT resolved, and the record says so outright.
@@ -56,10 +56,10 @@ describe("accepted self stat buffs", () => {
 
   it("extracts \"own TRP by $1\"", () => {
     const d = "Increases own TRP by $1.";
-    const { effects } = extractSelfStatBuffs(d, onePercent(d));
+    const { effects } = extractStatBuffs(d, onePercent(d));
     expect(effects).toHaveLength(1);
     expect(effects[0]!.stat).toBe("trp");
-    expect(effects[0]!.target).toBe("self");
+    expect(effects[0]!.target).toEqual({ kind: "self" });
   });
 
   it("recognizes the documented stat synonyms", () => {
@@ -84,7 +84,7 @@ describe("accepted self stat buffs", () => {
     ];
     for (const [phrase, code] of cases) {
       const d = `Increases this ship's ${phrase} by $1.`;
-      const { effects } = extractSelfStatBuffs(d, onePercent(d));
+      const { effects } = extractStatBuffs(d, onePercent(d));
       expect(effects.map((e) => e.stat), phrase).toEqual([code]);
     }
   });
@@ -92,7 +92,7 @@ describe("accepted self stat buffs", () => {
   it("binds to the parameter index the clause actually names", () => {
     const d = "Increases this ship's EVA by $3.";
     const p = params(d, [["1%"], ["2%"], ["9.0%"]], 1);
-    const { effects } = extractSelfStatBuffs(d, p);
+    const { effects } = extractStatBuffs(d, p);
     expect(effects[0]!.parameterIndex).toBe(3);
     // The magnitude is NOT copied into the effect — it is resolved through the
     // parameter, so the two can never drift.
@@ -103,27 +103,107 @@ describe("accepted self stat buffs", () => {
   it("emits one effect per stat when a list shares one placeholder", () => {
     // The ONLY multi-stat form in real data: every listed stat binds to $1.
     const d = "Increases this ship's FP, AA, and RLD by $1.";
-    const { effects } = extractSelfStatBuffs(d, onePercent(d));
+    const { effects } = extractStatBuffs(d, onePercent(d));
     expect(effects.map((e) => e.stat)).toEqual(["fp", "aa", "rld"]);
     expect(effects.every((e) => e.parameterIndex === 1)).toBe(true);
   });
 
   it("does not duplicate an effect when a placeholder repeats", () => {
     const d = "Increases this ship's FP by $1. Increases this ship's FP by $1 again.";
-    const { effects } = extractSelfStatBuffs(d, onePercent(d));
+    const { effects } = extractStatBuffs(d, onePercent(d));
     expect(effects).toHaveLength(1);
   });
 
   it("preserves the exact matched clause as evidence", () => {
     const d = "When attacked: increases this ship's RLD by $1 for 8s.";
-    const { effects } = extractSelfStatBuffs(d, onePercent(d));
+    const { effects } = extractStatBuffs(d, onePercent(d));
     expect(effects[0]!.evidence).toBe("increases this ship's RLD by $1");
   });
 
   it("accepts a scalar-valued parameter", () => {
     const d = "Increases this ship's Speed by $1.";
-    const { effects } = extractSelfStatBuffs(d, params(d, [["3", "5"]], 2));
+    const { effects } = extractStatBuffs(d, params(d, [["3", "5"]], 2));
     expect(effects[0]!.stat).toBe("spd");
+  });
+});
+
+/* ---------------------------------------------------------------------------
+ * Accepted GROUP targets: fleet-all and fleet-hull.
+ * ------------------------------------------------------------------------- */
+
+describe("accepted fleet targets", () => {
+  it("extracts a fleet-all buff", () => {
+    const d = "Increases the FP of your entire fleet by $1.";
+    const { effects } = extractStatBuffs(d, onePercent(d));
+    expect(effects).toHaveLength(1);
+    expect(effects[0]!.target).toEqual({ kind: "fleet-all", selfInclusion: "unresolved" });
+    expect(effects[0]!.stat).toBe("fp");
+  });
+
+  it("extracts a fleet-hull buff, storing the canonical CODE, never the wording", () => {
+    for (const phrase of ["all DDs in your fleet", "all Destroyers in your fleet"]) {
+      const d = `Increases the FP of ${phrase} by $1.`;
+      const { effects } = extractStatBuffs(d, onePercent(d));
+      expect(effects.map((e) => e.target), phrase).toEqual([
+        { kind: "fleet-hull", hullTypes: ["dd"], selfInclusion: "unresolved" },
+      ]);
+    }
+  });
+
+  it("extracts the possessive form", () => {
+    const d = "Increases your CVs' AVI by $1.";
+    const { effects } = extractStatBuffs(d, onePercent(d));
+    expect(effects[0]!.target).toEqual({
+      kind: "fleet-hull",
+      hullTypes: ["cv"],
+      selfInclusion: "unresolved",
+    });
+  });
+
+  it("reads EVERY hull in a multi-hull possessive, not just the first", () => {
+    // The recipient runs to the LAST apostrophe. A lazy read would stop at
+    // "your DDs" and silently drop the CLs — a recipient quietly narrowed.
+    const d = "Increases your DDs' and CLs' TRP and RLD by $1.";
+    const { effects } = extractStatBuffs(d, onePercent(d));
+    expect(effects).toHaveLength(2);
+    for (const e of effects) {
+      expect(e.target).toEqual({
+        kind: "fleet-hull",
+        hullTypes: ["cl", "dd"], // a SET: sorted, so order of mention cannot matter
+        selfInclusion: "unresolved",
+      });
+    }
+    expect(effects.map((e) => e.stat).sort()).toEqual(["rld", "trp"]);
+  });
+
+  it("treats a hull target as a SET — order of mention is not identity", () => {
+    const a = extractStatBuffs("Increases your DDs' and CLs' FP by $1.", []);
+    const b = extractStatBuffs("Increases your CLs' and DDs' FP by $1.", []);
+    const hulls = (r: typeof a) => r.clauses[0]!.evidence && r.clauses[0]!.targetKind;
+    expect(hulls(a)).toBe("fleet-hull");
+    expect(hulls(b)).toBe("fleet-hull");
+  });
+
+  it("marks self-inclusion `excluded` ONLY when the text says \"other\"", () => {
+    const other = "Increases your other CLs' AA by $1.";
+    const { effects } = extractStatBuffs(other, onePercent(other));
+    expect(effects[0]!.target).toEqual({
+      kind: "fleet-hull",
+      hullTypes: ["cl"],
+      selfInclusion: "excluded",
+    });
+
+    // And leaves it UNRESOLVED otherwise. The prose does not say whether the
+    // caster is among the recipients, and silence is not consent.
+    const plain = "Increases your CLs' AA by $1.";
+    const p = extractStatBuffs(plain, onePercent(plain));
+    expect((p.effects[0]!.target as { selfInclusion: string }).selfInclusion).toBe("unresolved");
+  });
+
+  it("requires the fleet to be the PLAYER's", () => {
+    // "all DDs" with no owner does not say whose DDs.
+    const d = "Increases the FP of all DDs by $1.";
+    expect(extractStatBuffs(d, onePercent(d)).effects).toEqual([]);
   });
 });
 
@@ -133,48 +213,83 @@ describe("accepted self stat buffs", () => {
 
 describe("rejections", () => {
   const reasons = (d: string, p: SkillParameter[] = onePercent(d)): string[] =>
-    extractSelfStatBuffs(d, p).rejected.map((r) => r.reason);
+    extractStatBuffs(d, p).rejected.map((r) => r.reason);
 
-  it("rejects an ally / fleet target", () => {
-    const d = "Increases the FP of all DDs in your fleet by $1.";
-    expect(extractSelfStatBuffs(d, onePercent(d)).effects).toEqual([]);
-    expect(reasons(d)).toContain("non-self-target");
+  it("rejects a faction-targeted buff — a recognized family, still not emitted", () => {
+    const d = "Increases the FP of all Sakura Empire ships in your fleet by $1.";
+    expect(extractStatBuffs(d, onePercent(d)).effects).toEqual([]);
+    expect(reasons(d)).toContain("target-faction-unsupported");
   });
 
-  it("rejects a faction-targeted buff", () => {
-    const d = "Increases the FP of all Sakura Empire ships in your fleet by $1.";
-    expect(extractSelfStatBuffs(d, onePercent(d)).effects).toEqual([]);
-    expect(reasons(d)).toContain("non-self-target");
+  it("rejects a formation-side target", () => {
+    const d = "Increases the FP of your Vanguard by $1.";
+    expect(extractStatBuffs(d, onePercent(d)).effects).toEqual([]);
+    expect(reasons(d)).toContain("target-position-unsupported");
+  });
+
+  it("rejects an ambiguous hull collective rather than guessing which hulls", () => {
+    // "Cruisers" could be CL, CA, CB or CAV. Picking any subset would be an
+    // invention, and the game text does not state one.
+    const d = "Increases the FP of all Cruisers in your fleet by $1.";
+    expect(extractStatBuffs(d, onePercent(d)).effects).toEqual([]);
+    expect(reasons(d)).toContain("target-hull-ambiguous");
+  });
+
+  it("rejects a ship-class target", () => {
+    const d = "Increases the FP of all Fletcher-class DDs in your fleet by $1.";
+    expect(extractStatBuffs(d, onePercent(d)).effects).toEqual([]);
+    expect(reasons(d)).toContain("target-named-ship-unsupported");
+  });
+
+  it("rejects a bare 'the fleet' — the text does not say whose", () => {
+    const d = "Increases the fleet's FP by $1.";
+    expect(extractStatBuffs(d, onePercent(d)).effects).toEqual([]);
+    expect(reasons(d)).toContain("target-group-ambiguous");
   });
 
   it("rejects an enemy debuff", () => {
     const d = "Decreases the FP of all enemies by $1.";
     // "Decreases" is not even a candidate: the extractor only reads "increase".
-    expect(extractSelfStatBuffs(d, onePercent(d)).effects).toEqual([]);
+    expect(extractStatBuffs(d, onePercent(d)).effects).toEqual([]);
   });
 
-  it("rejects decrease wording on a self clause", () => {
+  it("rejects decrease wording on a self clause — and still SEES the clause", () => {
+    // A verb-shaped adjective. It must be rejected, not skipped: a clause that
+    // is never scanned cannot be counted, and an uncounted clause is exactly the
+    // silent disappearance the ledger exists to catch.
     const d = "Increases this ship's decreased FP by $1.";
-    expect(extractSelfStatBuffs(d, onePercent(d)).effects).toEqual([]);
+    const { effects, clauses } = extractStatBuffs(d, onePercent(d));
+    expect(effects).toEqual([]);
+    expect(clauses).toHaveLength(1);
     expect(reasons(d)).toContain("negative-modifier");
+  });
+
+  it("yields to the tighter clause when two verbs share one placeholder", () => {
+    // "by 5" is the first clause's own magnitude; $1 belongs to the second. The
+    // outer verb must NOT swallow the span, or the fleet buff is lost outright.
+    const d = "Heals this ship, increases its Speed by 5, and increases your fleet's AA by $1.";
+    const { effects } = extractStatBuffs(d, onePercent(d));
+    expect(effects).toHaveLength(1);
+    expect(effects[0]!.target).toEqual({ kind: "fleet-all", selfInclusion: "unresolved" });
+    expect(effects[0]!.stat).toBe("aa");
   });
 
   it("rejects an unstated target — absence of another target is not self", () => {
     const d = "Increases FP by $1.";
-    expect(extractSelfStatBuffs(d, onePercent(d)).effects).toEqual([]);
+    expect(extractStatBuffs(d, onePercent(d)).effects).toEqual([]);
     expect(reasons(d)).toContain("target-ambiguous");
   });
 
   it("rejects an anaphoric 'its', which has no certain antecedent", () => {
     const d = "Increases its FP by $1.";
-    expect(extractSelfStatBuffs(d, onePercent(d)).effects).toEqual([]);
+    expect(extractStatBuffs(d, onePercent(d)).effects).toEqual([]);
     expect(reasons(d)).toContain("target-ambiguous");
   });
 
   it("rejects vague 'damage' wording", () => {
     for (const phrase of ["damage", "DMG dealt", "damage taken", "combat effectiveness"]) {
       const d = `Increases own ${phrase} by $1.`;
-      expect(extractSelfStatBuffs(d, onePercent(d)).effects, phrase).toEqual([]);
+      expect(extractStatBuffs(d, onePercent(d)).effects, phrase).toEqual([]);
       expect(reasons(d), phrase).toContain("stat-unrecognized");
     }
   });
@@ -182,7 +297,7 @@ describe("rejections", () => {
   it("rejects a weapon-qualified stat, whose scope is not modelled", () => {
     for (const phrase of ["Main Gun Crit Rate", "torpedo Crit DMG"]) {
       const d = `Increases this ship's ${phrase} by $1.`;
-      expect(extractSelfStatBuffs(d, onePercent(d)).effects, phrase).toEqual([]);
+      expect(extractStatBuffs(d, onePercent(d)).effects, phrase).toEqual([]);
       expect(reasons(d), phrase).toContain("unsupported-pattern");
     }
   });
@@ -190,33 +305,33 @@ describe("rejections", () => {
   it("rejects a whole candidate when ONE stat in the list is unrecognized", () => {
     // Conservative by design: a single unknown token kills the clause.
     const d = "Increases this ship's FP and Spread Range by $1.";
-    expect(extractSelfStatBuffs(d, onePercent(d)).effects).toEqual([]);
+    expect(extractStatBuffs(d, onePercent(d)).effects).toEqual([]);
   });
 
   it("rejects a missing parameter", () => {
     const d = "Increases this ship's FP by $2.";
     // Only one slot exists, so $2 has no magnitude behind it.
-    expect(extractSelfStatBuffs(d, params(d, [["5%"]], 1)).effects).toEqual([]);
+    expect(extractStatBuffs(d, params(d, [["5%"]], 1)).effects).toEqual([]);
     expect(reasons(d, params(d, [["5%"]], 1))).toContain("parameter-missing");
   });
 
   it("rejects a prose-valued parameter", () => {
     const d = "Increases this ship's FP by $1.";
     const p = params(d, [[" and Crit Rate by 3.0%", "5.0%"]], 2);
-    expect(extractSelfStatBuffs(d, p).effects).toEqual([]);
+    expect(extractStatBuffs(d, p).effects).toEqual([]);
     expect(reasons(d, p)).toContain("parameter-nonnumeric");
   });
 
   it("rejects a level-reference parameter — a barrage level is not a magnitude", () => {
     const d = "Increases this ship's FP by $1.";
     const p = params(d, [["Lv.1", "Lv.2"]], 2);
-    expect(extractSelfStatBuffs(d, p).effects).toEqual([]);
+    expect(extractStatBuffs(d, p).effects).toEqual([]);
     expect(reasons(d, p)).toContain("parameter-nonnumeric");
   });
 
   it("rejects an ambiguous binding when the clause already bound another value", () => {
     const d = "Increases this ship's Speed by 5 and FP by $1.";
-    expect(extractSelfStatBuffs(d, onePercent(d)).effects).toEqual([]);
+    expect(extractStatBuffs(d, onePercent(d)).effects).toEqual([]);
     expect(reasons(d)).toContain("binding-ambiguous");
   });
 
@@ -224,8 +339,8 @@ describe("rejections", () => {
     // Does not occur in current data; rejected so it can never be mis-bound.
     const d = "Increases this ship's FP and TRP by $1 and $2.";
     const p = params(d, [["5%"], ["6%"]], 1);
-    expect(extractSelfStatBuffs(d, p).effects).toEqual([]);
-    expect(extractSelfStatBuffs(d, p).rejected.map((r) => r.reason)).toContain(
+    expect(extractStatBuffs(d, p).effects).toEqual([]);
+    expect(extractStatBuffs(d, p).rejected.map((r) => r.reason)).toContain(
       "binding-ambiguous",
     );
   });
@@ -256,32 +371,54 @@ describe("real skills", () => {
     expect(new Set(s.inferredEffects.map((e) => e.parameterIndex)).size).toBe(1);
   });
 
-  it("rejects a real fleet-targeted buff", () => {
+  it("accepts a real fleet-hull buff", () => {
     // "Increases the FP of all DDs in your fleet by $1"
     const s = skill("1001");
+    expect(s.inferredEffects).toHaveLength(1);
+    expect(s.inferredEffects[0]!.target).toEqual({
+      kind: "fleet-hull",
+      hullTypes: ["dd"],
+      selfInclusion: "unresolved",
+    });
+    expect(s.inferredEffects[0]!.stat).toBe("fp");
+  });
+
+  it("accepts a real fleet-all buff", () => {
+    // "Increases the FP of your entire fleet by $1"
+    const s = skills.find((x) =>
+      x.inferredEffects.some((e) => e.target.kind === "fleet-all"),
+    )!;
+    expect(s).toBeDefined();
+    const fleet = s.inferredEffects.find((e) => e.target.kind === "fleet-all")!;
+    expect(fleet.evidence.toLowerCase()).toContain("fleet");
+  });
+
+  it("rejects a real faction-targeted buff", () => {
+    // "increases the FP and RLD of all Sakura Empire ships in your fleet by $2"
+    const s = skill("10910");
+    const { rejected } = extractStatBuffs(s.description, s.parameters);
+    expect(rejected.map((r) => r.reason)).toContain("target-faction-unsupported");
     expect(s.inferredEffects).toEqual([]);
-    const { rejected } = extractSelfStatBuffs(s.description, s.parameters);
-    expect(rejected.map((r) => r.reason)).toContain("non-self-target");
   });
 
   it("rejects a real vague 'own damage' buff", () => {
     const s = skill("101010");
     expect(s.inferredEffects).toEqual([]);
-    const { rejected } = extractSelfStatBuffs(s.description, s.parameters);
+    const { rejected } = extractStatBuffs(s.description, s.parameters);
     expect(rejected.map((r) => r.reason)).toContain("stat-unrecognized");
   });
 
   it("rejects a real weapon-qualified crit buff", () => {
     // "Increases this ship's torpedo DMG dealt by $1"
     const s = skill("1010730");
-    const { rejected } = extractSelfStatBuffs(s.description, s.parameters);
+    const { rejected } = extractStatBuffs(s.description, s.parameters);
     expect(rejected.map((r) => r.reason)).toContain("unsupported-pattern");
   });
 
   it("rejects a real clause whose parameter does not exist", () => {
     // "increases this ship's ACC and EVA by $2" — but $2 has no value slot.
     const s = skill("14985");
-    const { rejected } = extractSelfStatBuffs(s.description, s.parameters);
+    const { rejected } = extractStatBuffs(s.description, s.parameters);
     expect(rejected.map((r) => r.reason)).toContain("parameter-missing");
     expect(s.inferredEffects).toEqual([]);
   });
@@ -299,7 +436,8 @@ describe("catalog invariants", () => {
       expect(e.source).toBe("description-text");
       expect(e.confidence).toBe("high");
       expect(e.family).toBe("stat-buff");
-      expect(e.target).toBe("self");
+      // Only the three extracted recipient kinds ever reach the master data.
+      expect(["self", "fleet-all", "fleet-hull"]).toContain(e.target.kind);
       expect(e.evidence.length).toBeGreaterThan(0);
     }
   });
@@ -347,8 +485,8 @@ describe("catalog invariants", () => {
 
   it("is deterministic", () => {
     for (const s of skills.slice(0, 300)) {
-      const a = extractSelfStatBuffs(s.description, s.parameters);
-      const b = extractSelfStatBuffs(s.description, s.parameters);
+      const a = extractStatBuffs(s.description, s.parameters);
+      const b = extractStatBuffs(s.description, s.parameters);
       expect(JSON.stringify(a)).toBe(JSON.stringify(b));
       // And it reproduces exactly what normalization generated.
       expect(a.effects).toEqual(s.inferredEffects);
@@ -371,7 +509,7 @@ describe("annotation handling", () => {
 
   it("never matches a clause across an annotation boundary", () => {
     const d = "{Increases this ship's FP|the note mentions TRP by $9} by $1.";
-    const { effects } = extractSelfStatBuffs(d, onePercent(d));
+    const { effects } = extractStatBuffs(d, onePercent(d));
     // The editorial note must not contribute a stat or a placeholder.
     expect(effects.map((e) => e.stat)).toEqual(["fp"]);
     expect(effects[0]!.parameterIndex).toBe(1);
@@ -394,13 +532,13 @@ describe("unresolved conditionality", () => {
     // because this extractor does not read triggers at all. A consumer must not
     // conclude "permanent" from the plainness of the prose.
     const d = "Increases this ship's FP by $1.";
-    const { effects } = extractSelfStatBuffs(d, onePercent(d));
+    const { effects } = extractStatBuffs(d, onePercent(d));
     expect(effects[0]!.conditionality).toBe("unresolved");
   });
 
   it("says so for a buff that is plainly conditional and temporary", () => {
     const d = "When this ship fires its Main Guns: 20% chance to increase this ship's EVA by $1 for 8s.";
-    const { effects } = extractSelfStatBuffs(d, onePercent(d));
+    const { effects } = extractStatBuffs(d, onePercent(d));
     expect(effects).toHaveLength(1);
     // The 20% / 8s are visible in the text and are DELIBERATELY not extracted.
     expect(effects[0]!.conditionality).toBe("unresolved");
@@ -428,8 +566,8 @@ describe("unresolved conditionality", () => {
     const permanentLooking = "Increases this ship's FP by $1.";
     const conditional = "Every 20s: 15% chance to increase this ship's FP by $1 for 5s.";
 
-    const a = extractSelfStatBuffs(permanentLooking, onePercent(permanentLooking)).effects[0]!;
-    const b = extractSelfStatBuffs(conditional, onePercent(conditional)).effects[0]!;
+    const a = extractStatBuffs(permanentLooking, onePercent(permanentLooking)).effects[0]!;
+    const b = extractStatBuffs(conditional, onePercent(conditional)).effects[0]!;
 
     const shape = (e: typeof a) => ({ ...e, evidence: undefined });
     expect(shape(a)).toEqual(shape(b));
@@ -447,7 +585,7 @@ describe("possessive-pronoun safety", () => {
   it("accepts an explicitly ship-referential possessive", () => {
     for (const marker of ["this ship's", "own"]) {
       const d = `Increases ${marker} FP by $1.`;
-      const { effects } = extractSelfStatBuffs(d, onePercent(d));
+      const { effects } = extractStatBuffs(d, onePercent(d));
       expect(effects.map((e) => e.stat), marker).toEqual(["fp"]);
     }
   });
@@ -457,7 +595,7 @@ describe("possessive-pronoun safety", () => {
     //   111070 "the alien plant friend ... attacks enemies using its own equipment"
     //   801810 "the Bloody Shadow acts independently and attacks using its own weapons"
     const d = "Increases its own FP by $1.";
-    const { effects, rejected } = extractSelfStatBuffs(d, onePercent(d));
+    const { effects, rejected } = extractStatBuffs(d, onePercent(d));
     expect(effects).toEqual([]);
     expect(rejected.map((r) => r.reason)).toContain("target-ambiguous");
   });
@@ -465,7 +603,7 @@ describe("possessive-pronoun safety", () => {
   it("rejects 'her own' and 'his own' for the same reason", () => {
     for (const marker of ["her own", "his own"]) {
       const d = `Increases ${marker} FP by $1.`;
-      const { effects } = extractSelfStatBuffs(d, onePercent(d));
+      const { effects } = extractStatBuffs(d, onePercent(d));
       expect(effects, marker).toEqual([]);
     }
   });
@@ -480,14 +618,15 @@ describe("possessive-pronoun safety", () => {
       "The shield increases its own FP by $1.",
     ];
     for (const d of subjects) {
-      const { effects } = extractSelfStatBuffs(d, onePercent(d));
+      const { effects } = extractStatBuffs(d, onePercent(d));
       expect(effects, d).toEqual([]);
     }
   });
 
-  it("draws every real accepted effect from a ship-referential phrase", () => {
+  it("draws every real SELF effect from a ship-referential phrase", () => {
     for (const s of skills) {
       for (const e of s.inferredEffects) {
+        if (e.target.kind !== "self") continue;
         const lowered = e.evidence.toLowerCase();
         const shipReferential =
           lowered.includes("this ship's ") ||
@@ -501,6 +640,13 @@ describe("possessive-pronoun safety", () => {
       }
     }
   });
+
+  it("never lets a pronoun license a GROUP effect either", () => {
+    // A group recipient must be stated as the player's. "her DDs" is not.
+    for (const d of ["Increases her DDs' FP by $1.", "Increases their fleet's FP by $1."]) {
+      expect(extractStatBuffs(d, onePercent(d)).effects, d).toEqual([]);
+    }
+  });
 });
 
 /* ---------------------------------------------------------------------------
@@ -511,7 +657,7 @@ describe("counting units", () => {
   it("counts a multi-stat clause as ONE clause and SEVERAL effects", () => {
     const d = "Increases this ship's FP, TRP, and RLD by $2.";
     const p = params(d, [["1%"], ["5.0%"]], 1);
-    const { effects, clauses } = extractSelfStatBuffs(d, p);
+    const { effects, clauses } = extractStatBuffs(d, p);
 
     expect(clauses).toHaveLength(1); // one clause
     expect(clauses[0]!.accepted).toBe(true);
@@ -522,25 +668,25 @@ describe("counting units", () => {
 
   it("keeps clause and binding counts distinct", () => {
     const d = "Increases this ship's FP and TRP by $1. Increases this ship's EVA by $1.";
-    const { effects, clauses } = extractSelfStatBuffs(d, onePercent(d));
+    const { effects, clauses } = extractStatBuffs(d, onePercent(d));
     expect(clauses).toHaveLength(2);
     expect(clauses.reduce((n, c) => n + c.statTokenCount, 0)).toBe(3);
     expect(effects).toHaveLength(3);
   });
 
   it("counts stat tokens on REJECTED clauses too, so the units reconcile", () => {
-    const d = "Increases the FP and TRP of all DDs in your fleet by $1.";
-    const { clauses } = extractSelfStatBuffs(d, onePercent(d));
+    const d = "Increases the FP and TRP of all Cruisers in your fleet by $1.";
+    const { clauses } = extractStatBuffs(d, onePercent(d));
     expect(clauses).toHaveLength(1);
     expect(clauses[0]!.accepted).toBe(false);
-    expect(clauses[0]!.reason).toBe("non-self-target");
+    expect(clauses[0]!.reason).toBe("target-hull-ambiguous");
     // The bindings it WOULD have carried are still counted.
-    expect(clauses[0]!.statTokenCount).toBeGreaterThan(0);
+    expect(clauses[0]!.statTokenCount).toBe(2);
   });
 
   it("attributes a rejection to a whole CLAUSE, never to one stat", () => {
     const d = "Increases this ship's FP, TRP, and Spread Range by $1.";
-    const { effects, clauses, rejected } = extractSelfStatBuffs(d, onePercent(d));
+    const { effects, clauses, rejected } = extractStatBuffs(d, onePercent(d));
     // One unrecognized token rejects the ENTIRE clause — not just that stat.
     expect(effects).toEqual([]);
     expect(clauses).toHaveLength(1);
@@ -549,7 +695,7 @@ describe("counting units", () => {
 
   it("reports a suppressed duplicate as an accepted binding with no effect", () => {
     const d = "Increases this ship's FP by $1. Increases this ship's FP by $1 again.";
-    const { effects, clauses } = extractSelfStatBuffs(d, onePercent(d));
+    const { effects, clauses } = extractStatBuffs(d, onePercent(d));
     expect(clauses).toHaveLength(2);
     expect(clauses.every((c) => c.accepted)).toBe(true);
     expect(clauses[0]!.emitted).toBe(1);
@@ -567,7 +713,7 @@ describe("counting units", () => {
     let emitted = 0;
 
     for (const s of skills) {
-      for (const c of extractSelfStatBuffs(s.description, s.parameters).clauses) {
+      for (const c of extractStatBuffs(s.description, s.parameters).clauses) {
         clauses += 1;
         bindings += c.statTokenCount;
         if (c.accepted) {

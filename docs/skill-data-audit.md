@@ -261,7 +261,7 @@ each level. It does **not** know which stat a value applies to, whom it targets,
 when it triggers, how long it lasts, or what role the ship plays. Those remain
 tier C, recoverable only from prose.
 
-## Inferred effects: self stat buffs
+## Inferred effects: stat buffs
 
 **Implemented, and text-derived.** `Skill.inferredEffects` carries effects read
 out of the **English description prose**. This is the first — and so far only —
@@ -276,24 +276,54 @@ place in the pipeline that *infers* anything.
 > guesses. **The absence of an inferred effect does not mean the skill has no
 > buff** — it means the extractor was not confident.
 
-Only ONE class is extracted: a buff the skill applies to **this ship's own
-stats**. Ally, fleet, faction and hull-targeted buffs, debuffs, damage, heals,
-shields, triggers, durations, probabilities and roles are all out of scope.
+ONE effect family is extracted — `stat-buff` — for exactly **three recipients**:
+
+| Target kind | Meaning |
+| --- | --- |
+| `self` | the ship carrying the skill |
+| `fleet-all` | every ship in the player's fleet |
+| `fleet-hull` | every ship of the named hull types in the player's fleet |
+
+Everything else — faction, formation side, named ship, ship class, ambiguous
+hull collective ("Cruisers"), enemy, random/nearby ally — is **recognized,
+counted, and deliberately not emitted**. It is recorded in the
+[extraction coverage ledger](#extraction-coverage-ledger), not discarded.
 
 ### Shape
 
 ```jsonc
 {
   "family": "stat-buff",
-  "target": "self",
+  "target": {                       // a machine-readable recipient, not a sentence
+    "kind": "fleet-hull",
+    "hullTypes": ["cl", "dd"],      // canonical codes, sorted: a SET, not a list
+    "selfInclusion": "unresolved"   // see below
+  },
   "stat": "fp",                     // canonical code
   "parameterIndex": 1,              // -> Skill.parameters[].index
   "conditionality": "unresolved",   // activation is NOT understood
   "confidence": "high",
   "source": "description-text",
-  "evidence": "Increases this ship's FP by $1"
+  "evidence": "Increases the FP of all DDs in your fleet by $1"
 }
 ```
+
+Display text is **never** stored as identity: `DDs` and `Destroyers` both
+normalize to `dd`, and a hull target is a sorted **set**, so "CLs and DDs" and
+"DDs and CLs" produce the identical target.
+
+### Self-inclusion is unresolved
+
+Does "increases the FP of all DDs in your fleet" include the caster, if she is a
+DD? **The prose does not say**, and the game's behaviour is not something a
+description can be made to assert. So `selfInclusion` is `unresolved` unless the
+text says *other* outright — which happens exactly once in the corpus:
+
+```text
+802030   "increases your OTHER CLs' AA by $2"     -> selfInclusion: "excluded"
+```
+
+Never read `unresolved` as "included". It means **not known**.
 
 ### Activation is unresolved, and says so
 
@@ -378,7 +408,7 @@ frequently buffed quantities in the prose but are not ship base stats. A consume
 must not assume every code resolves against a ship's base stats.
 
 **Deliberately refused**, however common: `damage` / `DMG` / `DMG dealt` (the
-most frequent self-buff phrase after the real stats, 56 occurrences),
+most frequent self-buff phrase after the real stats, 76 clauses),
 `damage taken`, `offense`, `performance`, `combat effectiveness`, `efficiency`.
 These are outcomes, not ship attributes; mapping `DMG dealt` to `fp` would be an
 invention.
@@ -391,10 +421,14 @@ flattened into an unscoped buff.
 ### Acceptance rules
 
 An effect is emitted only when **all** hold: the direction is `increase`; the
-target is explicitly self; every token in the stat phrase resolves to a canonical
-code; the clause contains an explicit `$N`; that parameter exists, is referenced,
-and **every one of its levels** is `percent` or `scalar`; the binding is
-unambiguous; and no negation applies.
+clause is a `prefix` clause (`increase <phrase> by $N`); the recipient is
+explicitly one of `self` / `fleet-all` / `fleet-hull`; every token in the stat
+phrase resolves to a canonical code; the clause contains an explicit `$N`; that
+parameter exists, is referenced, and **every one of its levels** is `percent` or
+`scalar`; the binding is unambiguous; and no negation applies.
+
+A group recipient must name the **player's** ships. Bare `the fleet` is rejected
+— it does not say whose.
 
 ### Coverage
 
@@ -404,61 +438,189 @@ $2"` is **1 clause** and **3 bindings**.
 
 | CLAUSE unit — one `increase … by $N` span | Count |
 | --- | ---: |
-| Candidate clauses | 1,719 |
-| — accepted | 852 |
-| — rejected | 867 |
+| Candidate clauses | 1,878 |
+| — accepted | 891 |
+| — rejected | 987 |
 
 | STAT-BINDING unit — one `(stat, parameter)` pair | Count |
 | --- | ---: |
-| Candidate stat bindings | 2,576 |
-| — accepted | 1,333 |
-| — rejected | 1,243 |
+| Candidate stat bindings | 2,726 |
+| — accepted | 1,384 |
+| — rejected | 1,342 |
 | — duplicates suppressed | 14 |
-| **Accepted effects** (1,333 − 14) | **1,319** |
-| Effects per accepted clause | 1.55 |
+| **Accepted effects** (1,384 − 14) | **1,370** |
+| Effects per accepted clause | 1.54 |
+
+| Accepted effects by target kind | Count |
+| --- | ---: |
+| `self` | 1,319 |
+| `fleet-hull` | 34 |
+| `fleet-all` | 17 |
 
 | Coverage | Count |
 | --- | ---: |
-| Accepted skills | 728 |
-| Accepted ship-attached skills | 571 (**31.7%** of the 1,801 ship skills) |
-| Bound parameter is `percent` | 1,307 |
+| Accepted skills | 756 |
+| Accepted ship-attached skills | 592 (**32.9%** of ship skills) |
+| Bound parameter is `percent` | 1,358 |
 | Bound parameter is `scalar` | 12 |
 
-Everything reconciles: `852 + 867 = 1,719` clauses; `1,333 + 1,243 = 2,576`
-bindings; `1,333 − 14 = 1,319` effects.
+Everything reconciles: `891 + 987 = 1,878` clauses; `1,384 + 1,342 = 2,726`
+bindings; `1,384 − 14 = 1,370` effects.
 
-Accepted effects by self phrase: `this ship's` **1,317**, `own` **2**. No
-anaphoric pronoun licenses an effect.
+`fleet-hull` effects by canonical hull: `dd` 22 · `cvl` 8 · `cl` 7 · `cv` 7 ·
+`bb` 1 · `bbv` 1 · `bc` 1.
 
-Effects by stat: `fp` 379 · `eva` 200 · `aa` 158 · `hit` 153 · `trp` 146 ·
-`rld` 112 · `avi` 91 · `crit_rate` 40 · `asw` 17 · `crit_damage` 14 · `spd` 9.
-No self `hp` buff was found; the vocabulary supports one if it appears.
+Accepted **self** effects by self phrase: `this ship's` **1,317**, `own` **2**.
+No anaphoric pronoun licenses an effect. The self count is **pinned at 1,319** as
+a regression baseline — see below.
+
+## Extraction coverage ledger
+
+`data/generated/master/reports/skill-effect-coverage.json`, regenerated by
+`npm run data:sync`.
+
+The extractor rejects rather than guesses. The danger of that policy is not that
+coverage is low — it is that **a rejection looks exactly like an absence**. Once
+the effect list is the only artifact, a clause the extractor silently failed to
+match and a clause it consciously declined to model are indistinguishable, and a
+coverage gap becomes an *invisible* coverage gap.
+
+So **rejected is not forgotten**. Every stat-buff candidate clause in the corpus
+lands in exactly one disposition:
+
+| Disposition | Meaning | Count |
+| --- | --- | ---: |
+| `accepted` | an inferred effect was emitted | 891 |
+| `deferred-known` | a recognized target/effect family, deliberately not emitted | 897 |
+| `unclassified` | could not be reliably categorized | 90 |
+| **total** | **= candidate clauses** | **1,878** |
+
+`891 + 897 + 90 = 1,878`. That identity is the point: a candidate phrase cannot
+drop out unnoticed.
+
+**The candidate universe** is every `increase … by $N` span in a description.
+Decreases, chances, durations, barrages and heals also bind `$N` but are *not*
+stat buffs, and are out of the ledger by definition — stated here rather than
+left implicit.
+
+> ### This ledger measures STAT-BUFF CANDIDATE coverage, not skill coverage
+>
+> **It is not a measure of how much of a skill we understand.** "100% of
+> candidate clauses accounted for" means *every `increase … by $N` phrase has a
+> disposition* — nothing more.
+>
+> A skill can be fully accounted for by this ledger and still be almost entirely
+> un-modelled. Everything below is **outside the candidate universe** and is
+> therefore neither accepted, deferred, nor unclassified — it is simply **not
+> counted at all**:
+>
+> - debuffs and any `decrease` / `reduce` clause,
+> - triggers, probabilities, durations, cooldowns, stacking and uptime
+>   (every emitted effect still carries `conditionality: "unresolved"`),
+> - barrages, airstrikes, summons, heals, shields, damage modifiers,
+> - anything a skill does that is not phrased as an increase bound to a `$N`.
+>
+> Reading `reconciles: true` as "skill semantics are covered" would be exactly
+> the misreading this document exists to prevent. The ledger's claim is narrow
+> and precise: **within stat-buff candidates, nothing disappears silently.**
+
+### Deferred-known families
+
+Each deferred clause records **evidence, skill id, family, target family,
+rejection reason, and a recommended future extractor** — so a later phase
+inherits a work list rather than a mystery.
+
+| Family | Count | Real example |
+| --- | ---: | --- |
+| `non-stat-phrase` | 199 | `increase your fleet's DMG dealt by $3` |
+| `chained-binding` | 126 | `… AA by $2` **`and RLD by $1`** |
+| `anaphoric-pronoun` | 108 | `increase her DMG dealt by $1` |
+| `weapon-scoped-target` | 97 | `Increases this ship's Main Gun efficiency by $1` |
+| `formation-side` | 82 | `Increases the FP of your Vanguard by $1` |
+| `faction` | 63 | `increases your Eagle Union … ships' FP and AA by $2` |
+| `self-alias` | 62 | `Increases this boat's TRP and ACC by $2` |
+| `enemy` | 56 | `increases the DMG taken of enemies hit by $4` |
+| `ship-class` | 22 | `… of all Fletcher-class DDs in your fleet by $1` |
+| `postfix-phrasing` | 21 | `her FP and ACC increases by $3` |
+| `ambiguous-hull-collective` | 16 | `Increases the FP of all Cruisers in your fleet by $1` |
+| `multi-binding` | 16 | `increases this ship's Speed by 3, EVA by $2` |
+| `unusable-parameter` | 16 | `Increases the FP of all BBs in your fleet by $1` (no `$1` slot) |
+| `named-ship` | 8 | `increases your Emden's EVA by $1` |
+| `random-or-nearby-ally` | 3 | `… of this ship and a random ship in your Vanguard by $3` |
+| `unspecified-fleet` | 2 | `increases the fleet's FP, AA, and EVA by $1` |
+
+A clause can be blocked on **more than one axis** — `increases her Main Gun
+efficiency by $1` is blocked by both an anaphoric recipient *and* a weapon-scoped,
+non-stat quantity — so every entry carries the full `blockers` list, not just the
+primary family. Fixing one alone would still not extract it.
+
+Two families are worth calling out:
+
+- **`ambiguous-hull-collective`** needs a *sourced decision*, not an extractor.
+  "Cruisers" could mean CL, CA, CB or CAV; the game text does not say. Any
+  mapping must be recorded as an explicit reconciliation, never guessed.
+- **`self-alias`** (`this boat's`, `this unit's`) is the cheapest available
+  coverage win, and would **grow** the accepted self set. It is deferred rather
+  than slipped in unmeasured.
+
+### Unclassified
+
+90 clauses. These are the honest unknowns — mostly a recipient the prose simply
+never states (`Increases FP by $1` — whose FP?) and stats we do not model
+(`LCK`). The classifier is deliberately **not** widened to sweep them into a
+plausible family: a bucket that never fills tells you nothing.
+
+Reading `Increases FP by $1` as a self buff is exactly the invention the whole
+extractor refuses to make.
+
+### Two invariants the audit proves on every run
+
+1. **Self coverage did not regress.** The self-effect count is pinned at
+   **1,319** — the measured value from before group targets existed. Self and
+   group buffs are extracted by the same code, so widening one can narrow the
+   other. This is not hypothetical: during this work a wider clause window let
+   `increases its Speed by 5, and increases your fleet's AA by $1` be swallowed
+   as **one** clause, silently dropping two `fleet-all` effects. The baseline is
+   the tripwire.
+2. **No candidate phrase silently disappears.** The span scan is re-run in the
+   audit straight from the descriptions, *independently* of the extractor, and
+   compared against the ledger: `1,878 spans = 1,878 ledger entries`. If a phrase
+   the extractor used to see stops producing a clause, the two counts diverge and
+   the audit fails. An earlier 80-character clause window failed to match 12 real
+   clauses — they were not rejected, they were **never seen**. That is the failure
+   mode this invariant makes impossible.
 
 ### Rejection reasons
 
 Every reason is a decision about a **whole clause**, never about a single stat —
-one unrecognized token rejects the entire clause. The counts below therefore sum
-to the 867 rejected **clauses**.
+one unrecognized token rejects the entire clause. Reasons are the *first* gate a
+clause failed; the ledger's `blockers` list is the complete picture.
 
 | Reason (unit: clause) | Count | Real example |
 | --- | ---: | --- |
-| `non-self-target` | 312 | `Increases the FP of all DDs in your fleet by $1` |
-| `target-ambiguous` | 294 | `increases the DMG of this ship's next Main Gun volley by $2` |
-| `stat-unrecognized` | 161 | `increases own damage by $1` |
-| `binding-ambiguous` | 49 | `increases its DMG taken by Javelin by $2` |
-| `unsupported-pattern` | 44 | `Increases this ship's torpedo DMG dealt by $1` |
-| `parameter-missing` | 6 | `increases this ship's ACC and EVA by $2` (no `$2` slot) |
+| `target-ambiguous` | 271 | `increases the DMG of this ship's next Main Gun volley by $2` |
+| `stat-unrecognized` | 180 | `increases own damage by $1` |
+| `shape-not-extracted` | 147 | `her FP and ACC increases by $3` (chained / postfix) |
+| `non-self-target` | 101 | `increases the DMG taken of enemies hit by $4` |
+| `target-position-unsupported` | 69 | `Increases the FP of your Vanguard by $1` |
+| `target-faction-unsupported` | 51 | `increases all your Sakura Empire ships' FP by $2` |
+| `unsupported-pattern` | 46 | `Increases this ship's Main Gun Crit Rate by $5` |
+| `binding-ambiguous` | 45 | `increases its DMG taken by Javelin by $2` |
+| `target-group-ambiguous` | 33 | `increases the fleet's FP, AA, and EVA by $1` |
+| `parameter-missing` | 16 | `Increases the FP of all BBs in your fleet by $1` (no `$1` slot) |
+| `target-hull-ambiguous` | 13 | `Increases the FP of all Cruisers in your fleet by $1` |
+| `target-named-ship-unsupported` | 12 | `… of all Fletcher-class DDs in your fleet by $1` |
+| `target-hull-unrecognized` | 2 | `increases your Emden's EVA by $1` |
 | `negative-modifier` | 1 | `increases this ship's DMG to enemy BBs (but not BCs or BBVs) by $1` |
 
-Two further reasons exist as guards and do not fire on current data:
-`parameter-nonnumeric` (a prose or `Lv.N` parameter cannot express a magnitude)
-and `parameter-unreferenced` (unreachable, since a `$N` found in the description
-is referenced by definition).
+`parameter-nonnumeric` and `parameter-unreferenced` exist as guards and do not
+fire on current data.
 
 ### Limitations
 
-- **31.7% of ship skills** carry an inferred effect. The other 68% are silence,
-  not absence.
+- **32.9% of ship skills** carry an inferred effect. The other 67% are silence,
+  not absence — and every one of those silences is now itemized in the
+  [coverage ledger](#extraction-coverage-ledger).
 - A **single unrecognized token rejects the whole clause** — `"FP and Spread
   Range by $1"` yields nothing, not even the FP buff. Conservative on purpose.
 - No trigger, duration, cooldown, probability or stacking is interpreted. An
@@ -593,21 +755,25 @@ optimiser would actually want — *who* is buffed, *which* stat, *when* — is t
 **Step 1 done** — the [parameter layer](#the-normalized-parameter-layer)
 normalizes magnitudes exactly.
 
-**Step 3 done, narrowly** — [self stat buffs](#inferred-effects-self-stat-buffs)
-are extracted from prose at high confidence, covering 31.7% of ship skills, with
-every rejection counted.
+**Step 3 done, narrowly** — [stat buffs](#inferred-effects-stat-buffs) are
+extracted from prose at high confidence for three recipients (`self`,
+`fleet-all`, `fleet-hull`), covering 32.9% of ship skills, with every rejection
+not merely counted but classified in the
+[coverage ledger](#extraction-coverage-ledger).
 
 Remaining, in order:
 
 2. **Expose `type` as the coarse structured prior it is** — offensive / support /
    defensive / equip — labelled as coarse, never as a role.
-4. **High-confidence ally / fleet-targeted stat buffs.** The next-largest and
-   most templated family: `"Increases the FP of all DDs in your fleet by $1"`
-   (312 clauses were rejected as `non-self-target` — they are exactly this
-   family). It needs a target model (hull class, faction, fleet side) that the
-   self extractor deliberately does not have, and each of those dimensions must
-   bind to structured ship data (`hullType`, `faction`, `formationSide`) rather
-   than to free text.
+4. **The remaining targeted stat buffs.** `fleet-all` and `fleet-hull` are now
+   extracted; the recipient dimensions that are *not* are itemized, with a
+   recommended extractor each, in the
+   [coverage ledger](#extraction-coverage-ledger) — chiefly `formation-side`
+   (82), `faction` (63), `ship-class` (22) and `named-ship` (8). Each must bind
+   to structured ship data (`formationSide`, `faction`, `className`, ship id)
+   rather than to free text. `ambiguous-hull-collective` (16) is **not** an
+   extractor problem: "Cruisers" has no sourced hull set, and inventing one is
+   forbidden.
 
 Roles, synergy and scoring remain out of reach: they need targeted buffs, and
 targeted buffs need step 4.

@@ -15,7 +15,7 @@ import {
 } from "./catalogs.ts";
 import type { LoadedSources, MrLarShip, RawEnShipDataByType } from "./loaders.ts";
 import { buildSkillParameters } from "./skill-parameters.ts";
-import { extractSelfStatBuffs } from "./skill-effects.ts";
+import { extractStatBuffs } from "./skill-effects.ts";
 import type {
   Augment,
   Equipment,
@@ -855,7 +855,7 @@ export function normalizeSkills(
     // Conservative, high-confidence self stat buffs, INFERRED from the English
     // description. Not structured game data — the magnitude is never read from
     // the text, only bound to an existing parameter index.
-    const inferred = extractSelfStatBuffs(sk.description, bound.parameters);
+    const inferred = extractStatBuffs(sk.description, bound.parameters);
     if (inferred.effects.length > 0) {
       add("inferredEffects", {
         ...prov("mrlar-azur-lane-data", MRLAR_SKILLS_PATH, canonicalId, mrlar.commit),

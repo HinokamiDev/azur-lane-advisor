@@ -8,10 +8,17 @@ import {
   placeholderIndices,
 } from "../normalization/skill-parameters.ts";
 import {
-  extractSelfStatBuffs,
+  extractStatBuffs,
+  hullVocabulary,
+  scanCandidateSpans,
   statVocabulary,
   type RejectionReason,
 } from "../normalization/skill-effects.ts";
+import {
+  buildSkillEffectLedger,
+  DEFERRED_FAMILIES,
+  SELF_EFFECT_BASELINE,
+} from "../normalization/skill-effect-ledger.ts";
 import { MASTER_DIR_REL } from "../normalization/sync.ts";
 
 /**
@@ -128,6 +135,18 @@ export interface InferredEffectCounts {
   readonly rejectionsByReason: Readonly<Record<string, number>>;
   /** Accepted effects grouped by the self phrase the clause used. */
   readonly acceptedBySelfPhrase: Readonly<Record<string, number>>;
+
+  /* -- group targets -- */
+  readonly candidateClausesByTargetKind: Readonly<Record<string, number>>;
+  readonly acceptedClausesByTargetKind: Readonly<Record<string, number>>;
+  readonly acceptedEffectsByTargetKind: Readonly<Record<string, number>>;
+  /** Accepted fleet-hull effects, counted per canonical hull code. */
+  readonly acceptedEffectsByHull: Readonly<Record<string, number>>;
+  /** Effects whose target names more than one hull. */
+  readonly multiHullEffects: number;
+  /** Effects whose text said "other", so the caster is explicitly excluded. */
+  readonly explicitOtherEffects: number;
+  readonly hullVocabularySize: number;
   readonly effectsByStat: Readonly<Record<string, number>>;
   /** How the bound parameter's magnitude is expressed. */
   readonly parameterPercent: number;
@@ -135,6 +154,44 @@ export interface InferredEffectCounts {
   readonly acceptedExamples: readonly string[];
   readonly rejectedExamples: readonly string[];
   readonly statVocabularySize: number;
+}
+
+/**
+ * The extraction coverage ledger, as the audit reports it.
+ *
+ * The one question this section exists to answer: is anything the extractor
+ * declined to model now INVISIBLE? Every candidate clause in the corpus must
+ * land in exactly one disposition, and the three must add back up to the whole.
+ */
+export interface CoverageLedgerCounts {
+  readonly candidateClauses: number;
+  readonly accepted: number;
+  readonly deferredKnown: number;
+  readonly unclassified: number;
+  /** accepted + deferred-known + unclassified === candidateClauses. */
+  readonly reconciles: boolean;
+
+  readonly acceptedEffects: number;
+  readonly acceptedEffectsByTargetKind: Readonly<Record<string, number>>;
+  readonly deferredByFamily: Readonly<Record<string, number>>;
+  readonly deferredByTargetFamily: Readonly<Record<string, number>>;
+  /** One real clause per deferred family, so no family is a bare number. */
+  readonly deferredExamples: Readonly<Record<string, string>>;
+  readonly unclassifiedExamples: readonly string[];
+
+  /* -- proof: self coverage did not regress -- */
+  readonly selfEffectBaseline: number;
+  readonly selfEffects: number;
+  readonly selfRegressed: boolean;
+
+  /* -- proof: no candidate phrase silently disappeared -- */
+  /** Spans found by the universal scanner, independent of the extractor. */
+  readonly scannedCandidateSpans: number;
+  readonly ledgerEntries: number;
+  readonly everySpanAccountedFor: boolean;
+  /** Deferred families that have a documented future extractor. */
+  readonly familiesWithRecommendedExtractor: number;
+  readonly familyCount: number;
 }
 
 /** Placeholder/value-slot disagreements, by category. */
@@ -204,6 +261,7 @@ export interface SkillAudit {
   readonly parameterLayer: ParameterLayerCounts;
   readonly mismatches: MismatchCounts;
   readonly inferredEffects: InferredEffectCounts;
+  readonly coverageLedger: CoverageLedgerCounts;
   readonly variants: VariantCounts;
   readonly specialForms: SpecialFormCounts;
   readonly textSignals: readonly TextSignal[];
@@ -715,6 +773,12 @@ export function auditSkills(projectRoot: string): SkillAudit {
   const rejectionsByReason: Record<string, number> = {};
   const effectsByStat: Record<string, number> = {};
   const acceptedBySelfPhrase: Record<string, number> = {};
+  const candidateClausesByTargetKind: Record<string, number> = {};
+  const acceptedClausesByTargetKind: Record<string, number> = {};
+  const acceptedEffectsByTargetKind: Record<string, number> = {};
+  const acceptedEffectsByHull: Record<string, number> = {};
+  let multiHullEffects = 0;
+  let explicitOtherEffects = 0;
   const acceptedExamples: string[] = [];
   const rejectedExamples: string[] = [];
   const seenReasonExample = new Set<RejectionReason>();
@@ -732,13 +796,16 @@ export function auditSkills(projectRoot: string): SkillAudit {
   let parameterScalar = 0;
 
   for (const skill of skills) {
-    const extraction = extractSelfStatBuffs(skill.description, skill.parameters);
+    const extraction = extractStatBuffs(skill.description, skill.parameters);
 
     for (const clause of extraction.clauses) {
       candidateClauses += 1;
       candidateStatBindings += clause.statTokenCount;
+      const kind = clause.targetKind ?? "(unresolved target)";
+      candidateClausesByTargetKind[kind] = (candidateClausesByTargetKind[kind] ?? 0) + 1;
       if (clause.accepted) {
         acceptedClauses += 1;
+        acceptedClausesByTargetKind[kind] = (acceptedClausesByTargetKind[kind] ?? 0) + 1;
         acceptedStatBindings += clause.statTokenCount;
         acceptedEffects += clause.emitted;
       } else {
@@ -764,10 +831,25 @@ export function auditSkills(projectRoot: string): SkillAudit {
 
     for (const effect of skill.inferredEffects) {
       effectsByStat[effect.stat] = (effectsByStat[effect.stat] ?? 0) + 1;
-      // Which self phrase licensed this effect — the pronoun-safety measure.
-      const lowered = effect.evidence.toLowerCase();
-      const phrase = SELF_PHRASES.find((p) => lowered.includes(`${p} `)) ?? "(unknown)";
-      acceptedBySelfPhrase[phrase] = (acceptedBySelfPhrase[phrase] ?? 0) + 1;
+
+      const target = effect.target;
+      acceptedEffectsByTargetKind[target.kind] =
+        (acceptedEffectsByTargetKind[target.kind] ?? 0) + 1;
+
+      if (target.kind === "self") {
+        // Which self phrase licensed this effect — the pronoun-safety measure.
+        const lowered = effect.evidence.toLowerCase();
+        const phrase = SELF_PHRASES.find((p) => lowered.includes(`${p} `)) ?? "(unknown)";
+        acceptedBySelfPhrase[phrase] = (acceptedBySelfPhrase[phrase] ?? 0) + 1;
+      } else {
+        if (target.selfInclusion === "excluded") explicitOtherEffects += 1;
+        if (target.kind === "fleet-hull") {
+          if (target.hullTypes.length > 1) multiHullEffects += 1;
+          for (const hull of target.hullTypes) {
+            acceptedEffectsByHull[hull] = (acceptedEffectsByHull[hull] ?? 0) + 1;
+          }
+        }
+      }
 
       const parameter = skill.parameters.find((p) => p.index === effect.parameterIndex);
       // Acceptance already guarantees every level is percent or scalar.
@@ -795,12 +877,71 @@ export function auditSkills(projectRoot: string): SkillAudit {
         : Math.round((acceptedShipSkills / shipSkills.length) * 1000) / 10,
     rejectionsByReason,
     acceptedBySelfPhrase,
+    candidateClausesByTargetKind,
+    acceptedClausesByTargetKind,
+    acceptedEffectsByTargetKind,
+    acceptedEffectsByHull,
+    multiHullEffects,
+    explicitOtherEffects,
+    hullVocabularySize: hullVocabulary().length,
     effectsByStat,
     parameterPercent,
     parameterScalar,
     acceptedExamples,
     rejectedExamples,
     statVocabularySize: statVocabulary().length,
+  };
+
+  /* -- The extraction coverage ledger. ------------------------------------- */
+
+  const ledger = buildSkillEffectLedger(ships, skills);
+
+  // The disappearance proof. The span scan is run AGAIN here, straight from the
+  // descriptions and independently of the extractor, so the two cannot agree by
+  // construction: if the extractor ever stops emitting a clause for a phrase it
+  // used to see, this count and the ledger's stop matching.
+  const scannedCandidateSpans = skills.reduce(
+    (n, skill) => n + scanCandidateSpans(skill.description).length,
+    0,
+  );
+
+  // One real clause per family, so a reader never has to take a bare count on
+  // faith. Deterministic: the first entry in ledger order.
+  const deferredExamples: Record<string, string> = {};
+  for (const entry of ledger.entries) {
+    if (entry.disposition !== "deferred-known" || entry.deferredFamily === null) continue;
+    deferredExamples[entry.deferredFamily] ??= `[${entry.skillId}] ${entry.evidence}`;
+  }
+
+  const unclassifiedExamples = ledger.entries
+    .filter((e) => e.disposition === "unclassified")
+    .slice(0, 12)
+    .map((e) => `[${e.skillId}] ${e.evidence}`);
+
+  const selfEffects = ledger.acceptedEffectsByTargetKind["self"] ?? 0;
+
+  const coverageLedger: CoverageLedgerCounts = {
+    candidateClauses: ledger.totals.candidateClauses,
+    accepted: ledger.totals.accepted,
+    deferredKnown: ledger.totals.deferredKnown,
+    unclassified: ledger.totals.unclassified,
+    reconciles: ledger.totals.reconciles,
+    acceptedEffects: ledger.totals.acceptedEffects,
+    acceptedEffectsByTargetKind: ledger.acceptedEffectsByTargetKind,
+    deferredByFamily: ledger.deferredByFamily,
+    deferredByTargetFamily: ledger.deferredByTargetFamily,
+    deferredExamples,
+    unclassifiedExamples,
+    selfEffectBaseline: SELF_EFFECT_BASELINE,
+    selfEffects,
+    selfRegressed: selfEffects < SELF_EFFECT_BASELINE,
+    scannedCandidateSpans,
+    ledgerEntries: ledger.entries.length,
+    everySpanAccountedFor: scannedCandidateSpans === ledger.entries.length,
+    familiesWithRecommendedExtractor: Object.values(DEFERRED_FAMILIES).filter(
+      (d) => d.recommendedExtractor.length > 0,
+    ).length,
+    familyCount: Object.keys(DEFERRED_FAMILIES).length,
   };
 
   const mismatches: MismatchCounts = {
@@ -823,6 +964,7 @@ export function auditSkills(projectRoot: string): SkillAudit {
     parameterLayer,
     mismatches,
     inferredEffects,
+    coverageLedger,
     variants,
     specialForms,
     textSignals,
@@ -932,10 +1074,12 @@ export function formatAudit(audit: SkillAudit): string {
   line();
 
   const ie = audit.inferredEffects;
-  line("Inferred effects — self stat buffs [TEXT-DERIVED, NOT structured game data]");
+  line("Inferred effects — stat buffs [TEXT-DERIVED, NOT structured game data]");
+  line("  Targets extracted: self | fleet-all | fleet-hull.");
   line("  !! Extraction source is the ENGLISH DESCRIPTION TEXT, not a game field.");
+  line("  !! Activation remains UNRESOLVED — no trigger, probability, duration or cooldown.");
   line("  !! Coverage is INTENTIONALLY INCOMPLETE — the extractor rejects rather than guesses.");
-  line("  !! The absence of an inferred effect does NOT mean the skill has no buff.");
+  line("  !! The absence of an inferred group buff does NOT mean none exists.");
   line();
   line("  -- CLAUSE unit (one \"increase ... by $N\" span) --");
   line(`  candidate clauses              ${ie.candidateClauses}`);
@@ -966,6 +1110,39 @@ export function formatAudit(audit: SkillAudit): string {
   line("  ALL effects carry conditionality=\"unresolved\": trigger, probability,");
   line("  duration, cooldown and uptime are NOT extracted. Absence of those fields");
   line("  is NOT evidence that a buff is unconditional or permanent.");
+  line();
+
+  line("  -- TARGET breakdown --");
+  line("  candidate clauses by resolved target kind");
+  for (const [kind, n] of Object.entries(ie.candidateClausesByTargetKind).sort(
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+  )) {
+    line(`    ${kind.padEnd(22)} ${String(n).padStart(5)}`);
+  }
+  line("  accepted clauses by target kind");
+  for (const [kind, n] of Object.entries(ie.acceptedClausesByTargetKind).sort(
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+  )) {
+    line(`    ${kind.padEnd(22)} ${String(n).padStart(5)}`);
+  }
+  line("  accepted effects by target kind");
+  for (const [kind, n] of Object.entries(ie.acceptedEffectsByTargetKind).sort(
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+  )) {
+    line(`    ${kind.padEnd(22)} ${String(n).padStart(5)}`);
+  }
+  line();
+  line("  accepted fleet-hull effects by canonical hull code");
+  for (const [hull, n] of Object.entries(ie.acceptedEffectsByHull).sort(
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+  )) {
+    line(`    ${hull.padEnd(8)} ${String(n).padStart(5)}`);
+  }
+  line(`  multi-hull targets             ${ie.multiHullEffects}`);
+  line(`  explicit "other" (caster excluded) ${ie.explicitOtherEffects}`);
+  line(`  hull vocabulary phrases        ${ie.hullVocabularySize}`);
+  line("  Self-inclusion is `unresolved` unless the text says \"other\": the prose");
+  line("  does not say whether the caster is among the recipients.");
   line();
 
   line("  accepted effects by self phrase (pronoun safety)");
@@ -999,6 +1176,97 @@ export function formatAudit(audit: SkillAudit): string {
   line();
   line("  rejected examples (one per reason)");
   for (const example of ie.rejectedExamples) line(`    ${example}`);
+  line();
+
+  /* ---------------------------------------------------------------------------
+   * The extraction coverage ledger.
+   * ------------------------------------------------------------------------- */
+
+  const cl = audit.coverageLedger;
+  const ok = (pass: boolean) => (pass ? "OK" : "**FAIL**");
+
+  line("Extraction coverage ledger [EVERY candidate clause, accepted or not]");
+  line("  A rejection must never look like an absence. Each stat-buff candidate");
+  line("  clause lands in exactly ONE disposition, and the three add back up to");
+  line("  the whole — so a phrase cannot drop out unnoticed.");
+  line();
+  line("  The candidate universe is every `increase ... by $N` span in a skill");
+  line("  description. Decreases, chances, durations, barrages and heals also bind");
+  line("  $N but are NOT stat buffs, and are out of this ledger by definition.");
+  line();
+  line("  !! THIS MEASURES STAT-BUFF CANDIDATE COVERAGE, *NOT* SKILL COVERAGE.");
+  line("  !! \"reconciles OK\" means every `increase ... by $N` phrase has a");
+  line("  !! disposition. It does NOT mean a skill is understood. Debuffs,");
+  line("  !! triggers, durations, cooldowns, barrages, heals and shields are");
+  line("  !! OUTSIDE the candidate universe and are not counted here at all.");
+  line();
+
+  line("  -- 1. ACCEPTED (an inferred effect was emitted) --");
+  line(`  accepted clauses               ${cl.accepted}`);
+  line(`  accepted effects               ${cl.acceptedEffects}`);
+  line("  accepted effects by target kind");
+  for (const [kind, n] of Object.entries(cl.acceptedEffectsByTargetKind)) {
+    line(`    ${kind.padEnd(26)} ${String(n).padStart(5)}`);
+  }
+  line("  Only self / fleet-all / fleet-hull are emitted. Nothing else is.");
+  line();
+
+  line("  -- 2. DEFERRED-KNOWN (a recognized family, deliberately not emitted) --");
+  line(`  deferred clauses               ${cl.deferredKnown}`);
+  line("  by family");
+  for (const [family, n] of Object.entries(cl.deferredByFamily)) {
+    line(`    ${family.padEnd(26)} ${String(n).padStart(5)}`);
+    const example = cl.deferredExamples[family];
+    if (example !== undefined) line(`      e.g. ${example}`);
+  }
+  line();
+  line("  by target family (who WOULD receive it)");
+  for (const [family, n] of Object.entries(cl.deferredByTargetFamily)) {
+    line(`    ${family.padEnd(26)} ${String(n).padStart(5)}`);
+  }
+  line();
+  line(`  Every one of the ${cl.familyCount} families carries a recommended future extractor`);
+  line(`  (${cl.familiesWithRecommendedExtractor}/${cl.familyCount} documented). They are recorded per clause — with evidence,`);
+  line("  skill id, family, target family and rejection reason — in");
+  line(`  ${MASTER_DIR_REL}/reports/skill-effect-coverage.json.`);
+  line("  DEFERRED IS NOT REJECTED, AND REJECTED IS NOT FORGOTTEN.");
+  line();
+
+  line("  -- 3. UNCLASSIFIED (could not be reliably categorized) --");
+  line(`  unclassified clauses           ${cl.unclassified}`);
+  line("  These are the honest unknowns. The classifier is deliberately NOT");
+  line("  widened to sweep them into a plausible family: a bucket that never");
+  line("  fills tells you nothing. Examples:");
+  for (const example of cl.unclassifiedExamples) line(`    ${example}`);
+  line();
+
+  line("  -- 4. RECONCILIATION --");
+  line(
+    `  ${cl.accepted} accepted + ${cl.deferredKnown} deferred-known + ${cl.unclassified} unclassified = ${
+      cl.accepted + cl.deferredKnown + cl.unclassified
+    }`,
+  );
+  line(`  candidate clauses                                    = ${cl.candidateClauses}`);
+  line(`  reconciles                     ${ok(cl.reconciles)}`);
+  line();
+
+  line("  -- 5. PROOF: self coverage did not regress --");
+  line(`  self effects, pinned baseline  ${cl.selfEffectBaseline}`);
+  line(`  self effects, now              ${cl.selfEffects}`);
+  line(`  no regression                  ${ok(!cl.selfRegressed)}`);
+  line("  The baseline is the measured self count from before group targets");
+  line("  existed. Self and group buffs are extracted by the same code, so");
+  line("  widening one can narrow the other; this is the tripwire.");
+  line();
+
+  line("  -- 6. PROOF: no candidate phrase silently disappears --");
+  line(`  spans found by the scanner     ${cl.scannedCandidateSpans}`);
+  line(`  clauses in the ledger          ${cl.ledgerEntries}`);
+  line(`  every span accounted for       ${ok(cl.everySpanAccountedFor)}`);
+  line("  The scan is re-run here straight from the descriptions, independently");
+  line("  of the extractor, so the two cannot agree merely by construction. If a");
+  line("  phrase the extractor used to see stops producing a clause, these two");
+  line("  counts diverge and this line fails.");
   line();
 
   const v = audit.variants;

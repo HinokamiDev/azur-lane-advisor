@@ -14,6 +14,7 @@ import {
   stringifyDeterministic,
   writeAtomic,
 } from "./writer.ts";
+import { buildSkillEffectLedger } from "./skill-effect-ledger.ts";
 import type { Ship, Equipment, Skill, Augment } from "./schemas.ts";
 import { GeneratedManifest } from "./schemas.ts";
 
@@ -111,6 +112,13 @@ export async function sync(options: SyncOptions): Promise<SyncSummary> {
   push("reports/invalid-references.json", invalidRefs);
   push("reports/coverage.json", buildCoverage(shipRes.ships, equipRes.equipment, skillRes.skills, augRes.augments));
   push("reports/id-mapping.json", buildIdMapping(shipRes.ships, equipRes.equipment, skillRes.skills, augRes.augments));
+  // The extraction coverage ledger: every stat-buff candidate clause in the
+  // corpus, accepted or not. A rejection must never be indistinguishable from
+  // an absence, so the rejections are generated data too — not a side note.
+  push(
+    "reports/skill-effect-coverage.json",
+    buildSkillEffectLedger(shipRes.ships, skillRes.skills),
+  );
 
   // Manifest — hashed after every other file has been written, and hashes
   // are computed from the exact bytes we just wrote (not re-read from disk).

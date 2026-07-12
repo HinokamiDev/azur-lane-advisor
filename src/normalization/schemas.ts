@@ -307,11 +307,77 @@ export type StatCode = z.infer<typeof StatCode>;
 export const EffectConditionality = z.enum(["unresolved"]);
 export type EffectConditionality = z.infer<typeof EffectConditionality>;
 
+/**
+ * Canonical hull codes — the values of `HULL_TYPES` in `catalogs.ts`, and the
+ * same codes `ship.hullType.code` carries. Display text is NEVER stored as hull
+ * identity: "DDs" and "Destroyers" both normalize to `dd`.
+ */
+export const HullCode = z.enum([
+  "dd",
+  "cl",
+  "ca",
+  "cb",
+  "bb",
+  "bc",
+  "bm",
+  "cv",
+  "cvl",
+  "ss",
+  "ssv",
+  "cav",
+  "bbv",
+  "ar",
+  "ae",
+]);
+export type HullCode = z.infer<typeof HullCode>;
+
+/**
+ * Whether the buffing ship is itself among the recipients.
+ *
+ * The prose almost never says. "Increases the FP of all DDs in your fleet" does
+ * not state whether the caster (if a DD) is included, and the game's own
+ * behaviour is not something a description can be made to assert. So this is
+ * `unresolved` unless the text says **other** outright, which happens exactly
+ * once in the corpus:
+ *
+ *   802030  "increases your OTHER CLs' AA by $2"   -> excluded
+ *
+ * Never assume "all ships" includes or excludes the caster.
+ */
+export const EffectSelfInclusion = z.enum(["excluded", "unresolved"]);
+export type EffectSelfInclusion = z.infer<typeof EffectSelfInclusion>;
+
+/**
+ * Who receives the buff. A discriminated union so the recipient is
+ * machine-readable rather than a sentence.
+ *
+ * Only three kinds are extracted. Faction-, position- (Vanguard / Main Fleet),
+ * named-ship- and class-targeted buffs all exist in the corpus and are all
+ * REJECTED — see the rejection reasons in `skill-effects.ts`.
+ */
+export const EffectTarget = z.discriminatedUnion("kind", [
+  /** The ship carrying the skill. */
+  z.object({ kind: z.literal("self") }),
+  /** Every ship in the player's fleet. */
+  z.object({
+    kind: z.literal("fleet-all"),
+    selfInclusion: EffectSelfInclusion,
+  }),
+  /** Every ship of the given hull types in the player's fleet. */
+  z.object({
+    kind: z.literal("fleet-hull"),
+    /** Canonical codes, sorted — a hull target is a SET, not an ordered list. */
+    hullTypes: z.array(HullCode).min(1),
+    selfInclusion: EffectSelfInclusion,
+  }),
+]);
+export type EffectTarget = z.infer<typeof EffectTarget>;
+
 export const InferredEffect = z.object({
   /** Only one family is extracted today. */
   family: z.literal("stat-buff"),
-  /** Only a buff on the ship's OWN stats is extracted today. */
-  target: z.literal("self"),
+  /** Machine-readable recipient. See {@link EffectTarget}. */
+  target: EffectTarget,
   stat: StatCode,
   /** Refers to `Skill.parameters[].index`. The magnitude lives there, not here. */
   parameterIndex: z.number().int().positive(),
