@@ -105,6 +105,43 @@ export function accountApiPlugin(projectRoot: string): Plugin {
       return;
     }
 
+    // ---- ship loadouts ----
+
+    const loadout = /^\/api\/ships\/([^/]+)\/loadout$/.exec(path);
+    if (loadout && method === "GET") {
+      const r = await api.shipLoadout(decodeURIComponent(loadout[1]!));
+      sendJson(res, r.status, r.body);
+      return;
+    }
+
+    const candidates = /^\/api\/ships\/([^/]+)\/slots\/([^/]+)\/candidates$/.exec(path);
+    if (candidates && method === "GET") {
+      const r = await api.slotCandidates(
+        decodeURIComponent(candidates[1]!),
+        decodeURIComponent(candidates[2]!),
+      );
+      sendJson(res, r.status, r.body);
+      return;
+    }
+
+    const assign = /^\/api\/ships\/([^/]+)\/slots\/([^/]+)\/assign$/.exec(path);
+    if (assign && method === "POST") {
+      const r = await api.assignEquipment(
+        decodeURIComponent(assign[1]!),
+        decodeURIComponent(assign[2]!),
+        await readJsonBody(req),
+      );
+      sendJson(res, r.status, r.body);
+      return;
+    }
+
+    const slot = /^\/api\/ships\/([^/]+)\/slots\/([^/]+)$/.exec(path);
+    if (slot && method === "DELETE") {
+      const r = await api.unassignSlot(decodeURIComponent(slot[1]!), decodeURIComponent(slot[2]!));
+      sendJson(res, r.status, r.body);
+      return;
+    }
+
     // ---- equipment inventory ----
 
     if (path === `${API_BASE}/equipment/inventory` && method === "GET") {

@@ -1550,3 +1550,239 @@ body {
 .form--row .field {
   flex: 0 1 110px;
 }
+
+/* ================================================================
+   Loadout — real ship slots and the assignment picker.
+   ================================================================ */
+
+.slots {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.slot {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 10px;
+  padding: 9px 10px;
+  background: var(--navy-850);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.slot[data-role="auxiliary"] {
+  border-style: dashed;
+}
+
+.slot__head {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.slot__pos {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--navy-900);
+  background: var(--text-dim);
+  border-radius: 5px;
+}
+
+.slot__meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.slot__label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slot__eff {
+  flex: none;
+  font-size: 0.68rem;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.slot__body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.eqicon--sm {
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  flex: none;
+}
+
+.slot__empty {
+  font-size: 0.8rem;
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+.slot__item {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.slot__name {
+  font-size: 0.82rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slot__sub {
+  font-size: 0.7rem;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.slot__actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* ---------- Picker (nested inside the drawer) ---------- */
+
+.picker {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+  padding: 9px;
+  background: var(--navy-800);
+  border: 1px solid var(--accent-dim);
+  border-radius: var(--radius-sm);
+  display: grid;
+  gap: 8px;
+}
+
+.picker__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.picker__title {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--text-dim);
+}
+
+.picker__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 5px;
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 8px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  background: var(--navy-850);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+
+.pick:hover:not(:disabled) {
+  border-color: var(--accent-dim);
+  background: var(--navy-700);
+}
+
+.pick:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.pick:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.pick__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.pick__name {
+  font-size: 0.8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pick__sub {
+  font-size: 0.68rem;
+  color: var(--text-dim);
+}
+
+.pick__copy {
+  font-size: 0.64rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text-faint);
+}
+
+.pick__enh {
+  flex: none;
+  padding: 2px 7px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  background: var(--accent-glow);
+  border: 1px solid var(--accent-dim);
+  border-radius: 6px;
+}
+
+.picker__note {
+  margin: 0;
+  font-size: 0.7rem;
+  color: var(--text-faint);
+}
+
+.copy__equipped {
+  font-size: 0.68rem;
+  color: var(--accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

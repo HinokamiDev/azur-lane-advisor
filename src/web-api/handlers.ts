@@ -7,8 +7,10 @@ import {
   loadMasterData,
   type MasterData,
   type MasterEquipmentView,
+  type MasterShipSlot,
   type MasterShipView,
 } from "../account/master.ts";
+import { slotLabel } from "../account/compatibility.ts";
 import { AccountService } from "../account/service.ts";
 import { resolveAccountPath } from "../account/storage.ts";
 import type { DockShip, EquipmentCopy, FieldChange, HistoryEntry } from "../account/schemas.ts";
@@ -24,15 +26,22 @@ import {
 } from "../web-catalog/display.ts";
 import {
   ApiAddCopiesRequest,
+  ApiAssignRequest,
   ApiConfirmRequest,
   ApiProgressRequest,
   ApiUpdateCopyRequest,
   type ApiAccountStatus,
+  type ApiCandidateCopy,
+  type ApiCopyAssignment,
+  type ApiEquipmentCopy,
   type ApiEquipmentDetail,
   type ApiFieldChange,
   type ApiHistoryEntry,
   type ApiInventorySummary,
   type ApiShipDetail,
+  type ApiShipLoadout,
+  type ApiSlot,
+  type ApiSlotCandidates,
 } from "./schemas.ts";
 
 export interface ApiResult {
@@ -205,15 +214,64 @@ export class AccountApi {
     }
 
     const copies = await service.listEquipmentCopies();
-    return { status: 200, body: summarizeInventory(copies, true) };
+    const assignments = await service.listAssignments();
+    const withStatus = copies.map((c) => this.#copyWithAssignment(c, assignments));
+    return { status: 200, body: summarizeInventory(withStatus, true) };
   }
 
   /** GET /api/equipment/:id */
   async equipmentDetail(equipmentId: string): Promise<ApiResult> {
     const item = this.#requireMasterEquipment(equipmentId);
     const { service, storage } = this.#service();
-    const copies = (await storage.exists()) ? await service.equipmentCopies(equipmentId) : [];
-    return { status: 200, body: { equipment: this.#equipmentDetail(item, copies) } };
+    if (!(await storage.exists())) {
+      return { status: 200, body: { equipment: this.#equipmentDetail(item, []) } };
+    }
+    const copies = await service.equipmentCopies(equipmentId);
+    const assignments = await service.listAssignments();
+    return {
+      status: 200,
+      body: {
+        equipment: this.#equipmentDetail(
+          item,
+          copies.map((c) => this.#copyWithAssignment(c, assignments)),
+        ),
+      },
+    };
+  }
+
+  async #detailWithCopies(service: AccountService, item: MasterEquipmentView): Promise<ApiResult> {
+    const copies = await service.equipmentCopies(item.id);
+    const assignments = await service.listAssignments();
+    return {
+      status: 200,
+      body: {
+        equipment: this.#equipmentDetail(
+          item,
+          copies.map((c) => this.#copyWithAssignment(c, assignments)),
+        ),
+      },
+    };
+  }
+
+  /** Resolve where a physical copy is equipped. Names come from CURRENT master data. */
+  #copyWithAssignment(
+    copy: EquipmentCopy,
+    assignments: readonly { copyId: string; shipId: string; slotId: string }[],
+  ): ApiEquipmentCopy {
+    const found = assignments.find((a) => a.copyId === copy.copyId);
+    let assignment: ApiCopyAssignment | null = null;
+    if (found !== undefined) {
+      const ship = this.#masterData().getShip(found.shipId);
+      const slot = ship?.slots.find((s) => s.slotId === found.slotId) ?? null;
+      assignment = {
+        shipId: found.shipId,
+        slotId: found.slotId,
+        shipName: ship?.name ?? null,
+        slotLabel: slot === null ? null : slotLabel(slot, equipmentTypeDisplay),
+        slotPosition: slot?.position ?? null,
+      };
+    }
+    return { ...copy, assignment };
   }
 
   /**
@@ -230,9 +288,7 @@ export class AccountApi {
     const { service } = this.#service();
     await service.init();
     await service.addEquipmentCopies(equipmentId, parsed.data.enhancement, parsed.data.count ?? 1);
-
-    const copies = await service.equipmentCopies(equipmentId);
-    return { status: 200, body: { equipment: this.#equipmentDetail(item, copies) } };
+    return this.#detailWithCopies(service, item);
   }
 
   /** PATCH /api/equipment/copies/:copyId — change ONE exact copy. */
@@ -247,10 +303,9 @@ export class AccountApi {
       throw new AccountError("equipment-copy-not-found", "You have no equipment inventory yet.");
     }
 
+    // Editing enhancement remains valid while the copy is equipped.
     const updated = await service.updateEquipmentCopy(copyId, parsed.data.enhancement);
-    const item = this.#requireMasterEquipment(updated.equipmentId);
-    const copies = await service.equipmentCopies(updated.equipmentId);
-    return { status: 200, body: { equipment: this.#equipmentDetail(item, copies) } };
+    return this.#detailWithCopies(service, this.#requireMasterEquipment(updated.equipmentId));
   }
 
   /** DELETE /api/equipment/copies/:copyId — remove ONE exact copy. */
@@ -260,10 +315,157 @@ export class AccountApi {
       throw new AccountError("equipment-copy-not-found", "You have no equipment inventory yet.");
     }
 
+    // The domain rejects deleting an EQUIPPED copy — it must be unequipped first.
     const removed = await service.removeEquipmentCopy(copyId);
-    const item = this.#requireMasterEquipment(removed.equipmentId);
-    const copies = await service.equipmentCopies(removed.equipmentId);
-    return { status: 200, body: { equipment: this.#equipmentDetail(item, copies) } };
+    return this.#detailWithCopies(service, this.#requireMasterEquipment(removed.equipmentId));
+  }
+
+  // ---------- ship loadouts ----------
+
+  /** GET /api/ships/:id/loadout */
+  async shipLoadout(shipId: string): Promise<ApiResult> {
+    const { service, storage } = this.#service();
+    const ship = this.#masterData().getShip(shipId);
+    if (ship === null) {
+      throw new AccountError("ship-not-found", `Ship ${shipId} is not in current master data.`);
+    }
+
+    // No account yet: the ship's real slots still resolve — they are master data.
+    if (!(await storage.exists())) {
+      const body: ApiShipLoadout = {
+        shipId,
+        shipName: ship.name,
+        hull: hullDisplay(ship.hullType),
+        inDock: false,
+        slots: ship.slots.map((slot) => ({ slot: this.#slot(slot), equipped: null })),
+        unresolved: [],
+      };
+      return { status: 200, body: { loadout: body } };
+    }
+
+    const loadout = await service.shipLoadout(shipId);
+    const inDock = (await service.get(shipId)) !== null;
+
+    const body: ApiShipLoadout = {
+      shipId,
+      shipName: ship.name,
+      hull: hullDisplay(ship.hullType),
+      inDock,
+      slots: loadout.slots.map((s) => ({
+        slot: this.#slot(s.slot),
+        equipped:
+          s.copy === null
+            ? null
+            : {
+                copyId: s.copy.copyId,
+                equipmentId: s.copy.equipmentId,
+                enhancement: s.copy.enhancement,
+                // Unresolved equipment keeps its identity rather than vanishing.
+                name: s.equipment?.name ?? null,
+                type: s.equipment === null ? null : equipmentTypeDisplay(s.equipment.type),
+                rarity: s.equipment === null ? null : rarityDisplay(s.equipment.rarity),
+                rarityCode: s.equipment?.rarity ?? null,
+                icons: this.#assets()?.equipmentIcons(s.copy.equipmentId).map((c) => c.url) ?? [],
+              },
+      })),
+      unresolved: loadout.unresolved.map((u) => ({
+        copyId: u.assignment.copyId,
+        shipId: u.assignment.shipId,
+        slotId: u.assignment.slotId,
+        problems: [...u.problems],
+      })),
+    };
+    return { status: 200, body: { loadout: body } };
+  }
+
+  /** GET /api/ships/:id/slots/:slotId/candidates */
+  async slotCandidates(shipId: string, slotId: string): Promise<ApiResult> {
+    const ship = this.#masterData().getShip(shipId);
+    if (ship === null) {
+      throw new AccountError("ship-not-found", `Ship ${shipId} is not in current master data.`);
+    }
+    const slot = ship.slots.find((s) => s.slotId === slotId);
+    if (slot === undefined) {
+      throw new AccountError("assignment-not-found", `That slot does not exist on ${ship.name}.`);
+    }
+
+    const { service, storage } = this.#service();
+    if (!(await storage.exists())) {
+      const empty: ApiSlotCandidates = {
+        shipId,
+        slot: this.#slot(slot),
+        compatible: [],
+        assignedElsewhere: [],
+        incompatible: [],
+      };
+      return { status: 200, body: empty };
+    }
+
+    const candidates = await service.candidatesForSlot(shipId, slotId);
+    const body: ApiSlotCandidates = {
+      shipId,
+      slot: this.#slot(slot),
+      compatible: candidates.compatible.map((c) => this.#candidate(c)),
+      assignedElsewhere: candidates.assignedElsewhere.map((c) => this.#candidate(c)),
+      // Reasons are preserved even if the UI only shows a count.
+      incompatible: candidates.incompatible.map((i) => ({
+        copy: this.#candidate(i.copy),
+        reasons: i.result.reasons.map((r) => ({ reason: r.reason, detail: r.detail })),
+      })),
+    };
+    return { status: 200, body };
+  }
+
+  /** POST /api/ships/:id/slots/:slotId/assign — the domain is the authority. */
+  async assignEquipment(shipId: string, slotId: string, rawBody: unknown): Promise<ApiResult> {
+    const parsed = ApiAssignRequest.safeParse(rawBody);
+    if (!parsed.success) {
+      throw new AccountError("incompatible-assignment", "The request body is not a valid assignment.");
+    }
+
+    const { service, storage } = this.#service();
+    if (!(await storage.exists())) {
+      throw new AccountError("ship-not-in-dock", "You have no Dock yet. Add the ship first.");
+    }
+
+    await service.assignEquipment(shipId, slotId, parsed.data.copyId);
+    return this.shipLoadout(shipId);
+  }
+
+  /** DELETE /api/ships/:id/slots/:slotId — removes ONLY that slot's assignment. */
+  async unassignSlot(shipId: string, slotId: string): Promise<ApiResult> {
+    const { service, storage } = this.#service();
+    if (!(await storage.exists())) {
+      throw new AccountError("assignment-not-found", "That slot is already empty.");
+    }
+    await service.unassignSlot(shipId, slotId);
+    return this.shipLoadout(shipId);
+  }
+
+  #slot(slot: MasterShipSlot): ApiSlot {
+    return {
+      slotId: slot.slotId,
+      position: slot.position,
+      role: slot.role,
+      allowedTypes: [...slot.allowedTypes],
+      // Derived from canonical type codes — never a stored display string.
+      label: slotLabel(slot, equipmentTypeDisplay),
+      efficiency: slot.efficiency,
+    };
+  }
+
+  #candidate(copy: EquipmentCopy): ApiCandidateCopy {
+    const item = this.#masterData().getEquipment(copy.equipmentId);
+    return {
+      copyId: copy.copyId,
+      equipmentId: copy.equipmentId,
+      enhancement: copy.enhancement,
+      name: item?.name ?? null,
+      type: item === null ? null : equipmentTypeDisplay(item.type),
+      rarity: item === null ? null : rarityDisplay(item.rarity),
+      rarityCode: item?.rarity ?? null,
+      icons: this.#assets()?.equipmentIcons(copy.equipmentId).map((c) => c.url) ?? [],
+    };
   }
 
   #requireMasterEquipment(equipmentId: string): MasterEquipmentView {
@@ -279,7 +481,7 @@ export class AccountApi {
 
   #equipmentDetail(
     item: MasterEquipmentView,
-    copies: readonly EquipmentCopy[],
+    copies: readonly ApiEquipmentCopy[],
   ): ApiEquipmentDetail {
     const resolver = this.#assets();
     return {
@@ -373,8 +575,10 @@ export function statusForError(code: string): number {
     case "ship-not-in-dock":
     case "equipment-not-found":
     case "equipment-copy-not-found":
+    case "assignment-not-found":
       return 404;
     case "ship-already-in-dock":
+    case "copy-is-equipped":
       return 409;
     case "skill-not-on-ship":
     case "invalid-level":
@@ -382,6 +586,7 @@ export function statusForError(code: string): number {
     case "invalid-enhancement":
     case "invalid-copy-count":
     case "ambiguous-ship":
+    case "incompatible-assignment":
       return 400;
     case "malformed-account-file":
     case "unsupported-schema-version":
@@ -409,10 +614,10 @@ export function clientMessage(err: AccountError): string {
 
 /** Group physical copies by canonical equipment id. Personal values only. */
 export function summarizeInventory(
-  copies: readonly EquipmentCopy[],
+  copies: readonly ApiEquipmentCopy[],
   exists: boolean,
 ): ApiInventorySummary {
-  const byEquipmentId: Record<string, EquipmentCopy[]> = {};
+  const byEquipmentId: Record<string, ApiEquipmentCopy[]> = {};
   for (const copy of copies) {
     (byEquipmentId[copy.equipmentId] ??= []).push(copy);
   }

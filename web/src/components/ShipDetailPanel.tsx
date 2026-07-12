@@ -18,6 +18,7 @@ import {
 import { formatTimestamp } from "../lib/format.ts";
 import { FallbackImage } from "./FallbackImage.tsx";
 import { PortraitPlaceholder } from "./ShipCard.tsx";
+import { LoadoutSection } from "./LoadoutSection.tsx";
 
 type Load =
   | { status: "loading" }
@@ -255,6 +256,13 @@ export function ShipDetailPanel({
                   </p>
                 ) : null}
               </section>
+
+              {/* Real equipment slots, from master data. */}
+              <LoadoutSection
+                shipId={shipId}
+                inDock={detail.dock !== null}
+                onLoadoutChanged={onDockChanged}
+              />
 
               <SkillList detail={detail} />
 

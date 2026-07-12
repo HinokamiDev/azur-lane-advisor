@@ -1,12 +1,19 @@
 import { toIsoTimestamp } from "./dates.ts";
 import { AccountError } from "./errors.ts";
-import type { MasterData, MasterEquipmentView, MasterShipView } from "./master.ts";
+import type {
+  MasterData,
+  MasterEquipmentView,
+  MasterShipSlot,
+  MasterShipView,
+} from "./master.ts";
+import { evaluateAssignment, type CompatibilityResult } from "./compatibility.ts";
 import {
   activeSession,
   emptyAccount,
   skillField,
   type AccountDocument,
   type DockShip,
+  type EquipmentAssignment,
   type EquipmentCopy,
   type FieldChange,
   type HistoryEntry,
@@ -51,6 +58,38 @@ export interface ReviewSessionSummary {
   /** Snapshot ships that were never reviewed in this session. */
   readonly pendingShipIds: readonly string[];
   readonly complete: boolean;
+}
+
+/** One slot of a ship, plus whatever is in it. Display data resolves from master. */
+export interface LoadoutSlot {
+  readonly slot: MasterShipSlot;
+  readonly assignment: EquipmentAssignment | null;
+  readonly copy: EquipmentCopy | null;
+  /** Null when the copy's equipment no longer resolves in master data. */
+  readonly equipment: MasterEquipmentView | null;
+}
+
+export interface ShipLoadout {
+  readonly ship: MasterShipView;
+  readonly slots: readonly LoadoutSlot[];
+  /**
+   * Stored assignments for this ship that no longer point at anything real —
+   * a removed slot, a missing copy, unresolved equipment. PRESERVED, never
+   * deleted or silently repaired.
+   */
+  readonly unresolved: readonly UnresolvedAssignment[];
+}
+
+export interface UnresolvedAssignment {
+  readonly assignment: EquipmentAssignment;
+  readonly problems: readonly string[];
+}
+
+/** Owned copies for one slot, partitioned. Reasons are preserved, never collapsed. */
+export interface SlotCandidates {
+  readonly compatible: readonly EquipmentCopy[];
+  readonly assignedElsewhere: readonly EquipmentCopy[];
+  readonly incompatible: readonly { copy: EquipmentCopy; result: CompatibilityResult }[];
 }
 
 export class AccountService {
@@ -427,7 +466,12 @@ export class AccountService {
     return updated;
   }
 
-  /** Remove ONE exact copy, by its stable copy id. Siblings are untouched. */
+  /**
+   * Remove ONE exact copy, by its stable copy id. Siblings are untouched.
+   *
+   * An EQUIPPED copy cannot be deleted — it must be unequipped first, so a
+   * loadout can never point at an item that no longer exists.
+   */
   async removeEquipmentCopy(copyId: string): Promise<EquipmentCopy> {
     const doc = await this.#storage.load();
     const existing = doc.equipment.find((c) => c.copyId === copyId);
@@ -438,9 +482,203 @@ export class AccountService {
       );
     }
 
+    const assignment = doc.assignments.find((a) => a.copyId === copyId);
+    if (assignment !== undefined) {
+      const ship = this.#master.getShip(assignment.shipId);
+      const where = ship === null ? assignment.shipId : ship.name;
+      throw new AccountError(
+        "copy-is-equipped",
+        `This copy is equipped on ${where}. Remove it from the ship before deleting it.`,
+      );
+    }
+
     await this.#persist({
       ...doc,
       equipment: doc.equipment.filter((c) => c.copyId !== copyId),
+    });
+    return existing;
+  }
+
+  // ---------- equipment loadouts ----------
+
+  async listAssignments(): Promise<readonly EquipmentAssignment[]> {
+    const doc = await this.#storage.load();
+    return doc.assignments;
+  }
+
+  /** Where this exact physical copy is equipped, if anywhere. */
+  async assignmentForCopy(copyId: string): Promise<EquipmentAssignment | null> {
+    const doc = await this.#storage.load();
+    return doc.assignments.find((a) => a.copyId === copyId) ?? null;
+  }
+
+  async isCopyEquipped(copyId: string): Promise<boolean> {
+    return (await this.assignmentForCopy(copyId)) !== null;
+  }
+
+  /**
+   * The ship's real slots, each with whatever occupies it.
+   *
+   * Stored assignments that no longer resolve are reported under `unresolved`
+   * rather than dropped.
+   */
+  async shipLoadout(shipId: string): Promise<ShipLoadout> {
+    const doc = await this.#storage.load();
+    const ship = this.#requireMasterShip(shipId);
+    const copies = new Map(doc.equipment.map((c) => [c.copyId, c]));
+    const mine = doc.assignments.filter((a) => a.shipId === shipId);
+
+    const slots: LoadoutSlot[] = ship.slots.map((slot) => {
+      const assignment = mine.find((a) => a.slotId === slot.slotId) ?? null;
+      const copy = assignment ? (copies.get(assignment.copyId) ?? null) : null;
+      const equipment = copy ? this.#master.getEquipment(copy.equipmentId) : null;
+      return { slot, assignment, copy, equipment };
+    });
+
+    const knownSlotIds = new Set(ship.slots.map((s) => s.slotId));
+    const unresolved: UnresolvedAssignment[] = [];
+    for (const a of mine) {
+      const problems: string[] = [];
+      if (!knownSlotIds.has(a.slotId)) problems.push("slot-not-found");
+      const copy = copies.get(a.copyId);
+      if (copy === undefined) problems.push("copy-not-found");
+      else if (this.#master.getEquipment(copy.equipmentId) === null) {
+        problems.push("equipment-unresolved");
+      }
+      if (problems.length > 0) unresolved.push({ assignment: a, problems });
+    }
+
+    return { ship, slots, unresolved };
+  }
+
+  /** The single authority for "can this copy go here?". */
+  async evaluateAssignment(
+    shipId: string,
+    slotId: string,
+    copyId: string,
+  ): Promise<CompatibilityResult> {
+    const doc = await this.#storage.load();
+    const ship = this.#master.getShip(shipId);
+    const slot = ship?.slots.find((s) => s.slotId === slotId) ?? null;
+    const copy = doc.equipment.find((c) => c.copyId === copyId) ?? null;
+    const equipment = copy ? this.#master.getEquipment(copy.equipmentId) : null;
+
+    return evaluateAssignment({
+      ship,
+      slot,
+      copy,
+      equipment,
+      inDock: doc.ships.some((s) => s.shipId === shipId),
+      assignments: doc.assignments,
+    });
+  }
+
+  /** Owned copies for a slot, split into compatible / elsewhere / incompatible. */
+  async candidatesForSlot(shipId: string, slotId: string): Promise<SlotCandidates> {
+    const doc = await this.#storage.load();
+    const ship = this.#requireMasterShip(shipId);
+    const slot = ship.slots.find((s) => s.slotId === slotId);
+    if (slot === undefined) {
+      throw new AccountError("assignment-not-found", `Slot ${slotId} does not exist on ${ship.name}.`);
+    }
+
+    const inDock = doc.ships.some((s) => s.shipId === shipId);
+    const compatible: EquipmentCopy[] = [];
+    const assignedElsewhere: EquipmentCopy[] = [];
+    const incompatible: { copy: EquipmentCopy; result: CompatibilityResult }[] = [];
+
+    for (const copy of doc.equipment) {
+      const result = evaluateAssignment({
+        ship,
+        slot,
+        copy,
+        equipment: this.#master.getEquipment(copy.equipmentId),
+        inDock,
+        assignments: doc.assignments,
+      });
+
+      if (result.ok) {
+        compatible.push(copy);
+        continue;
+      }
+      const codes = result.reasons.map((r) => r.reason);
+      // "Already equipped elsewhere" is its own bucket: the item itself fits.
+      if (
+        codes.includes("copy-already-assigned") &&
+        !codes.some((c) => c !== "copy-already-assigned" && c !== "slot-already-occupied")
+      ) {
+        assignedElsewhere.push(copy);
+        continue;
+      }
+      incompatible.push({ copy, result });
+    }
+
+    return { compatible, assignedElsewhere, incompatible };
+  }
+
+  /**
+   * Assign ONE exact copy to ONE exact slot.
+   *
+   * The compatibility service is the authority — nothing is written unless it
+   * says yes, so both uniqueness invariants hold by construction.
+   */
+  async assignEquipment(
+    shipId: string,
+    slotId: string,
+    copyId: string,
+  ): Promise<EquipmentAssignment> {
+    const doc = await this.#storage.load();
+    const result = await this.evaluateAssignment(shipId, slotId, copyId);
+    if (!result.ok) {
+      const detail = result.reasons.map((r) => r.detail).join(" ");
+      throw new AccountError("incompatible-assignment", detail || "This assignment is not valid.");
+    }
+
+    const nowIso = toIsoTimestamp(this.#now());
+    const existing = doc.assignments.find((a) => a.copyId === copyId);
+    const assignment: EquipmentAssignment = {
+      copyId,
+      shipId,
+      slotId,
+      assignedAt: existing?.assignedAt ?? nowIso,
+      updatedAt: nowIso,
+    };
+
+    await this.#persist({
+      ...doc,
+      assignments: [...doc.assignments.filter((a) => a.copyId !== copyId), assignment],
+    });
+    return assignment;
+  }
+
+  /** Remove ONLY the assignment in this exact slot. Others are untouched. */
+  async unassignSlot(shipId: string, slotId: string): Promise<EquipmentAssignment> {
+    const doc = await this.#storage.load();
+    const existing = doc.assignments.find((a) => a.shipId === shipId && a.slotId === slotId);
+    if (existing === undefined) {
+      throw new AccountError("assignment-not-found", "That slot is already empty.");
+    }
+
+    await this.#persist({
+      ...doc,
+      assignments: doc.assignments.filter(
+        (a) => !(a.shipId === shipId && a.slotId === slotId),
+      ),
+    });
+    return existing;
+  }
+
+  /** Remove ONLY this exact copy's assignment, wherever it is. */
+  async unassignCopy(copyId: string): Promise<EquipmentAssignment> {
+    const doc = await this.#storage.load();
+    const existing = doc.assignments.find((a) => a.copyId === copyId);
+    if (existing === undefined) {
+      throw new AccountError("assignment-not-found", "That copy is not equipped.");
+    }
+
+    await this.#persist({
+      ...doc,
+      assignments: doc.assignments.filter((a) => a.copyId !== copyId),
     });
     return existing;
   }
@@ -507,7 +745,13 @@ export class AccountService {
         a.addedAt.localeCompare(b.addedAt) ||
         a.copyId.localeCompare(b.copyId),
     );
-    await this.#storage.save({ ...doc, ships, equipment });
+    const assignments = [...doc.assignments].sort(
+      (a, b) =>
+        a.shipId.localeCompare(b.shipId) ||
+        a.slotId.localeCompare(b.slotId) ||
+        a.copyId.localeCompare(b.copyId),
+    );
+    await this.#storage.save({ ...doc, ships, equipment, assignments });
   }
 }
 

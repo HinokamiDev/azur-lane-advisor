@@ -164,6 +164,27 @@ export const EquipmentCopy = z.object({
 });
 export type EquipmentCopy = z.infer<typeof EquipmentCopy>;
 
+/**
+ * ONE equipment copy occupying ONE slot of ONE ship.
+ *
+ * Personal/reference data only: the exact physical `copyId`, the canonical
+ * `shipId`, and the stable `slotId`. Ship name, equipment name, slot label,
+ * type, rarity, stats, icon URL and compatibility lists are NEVER stored —
+ * they all resolve from current master data at display time.
+ *
+ * Two invariants, enforced in service.ts + compatibility.ts:
+ *   - a `copyId` appears in at most ONE assignment (no copy equipped twice);
+ *   - a `(shipId, slotId)` pair holds at most ONE copy (no double-filled slot).
+ */
+export const EquipmentAssignment = z.object({
+  copyId: z.string().min(1),
+  shipId: z.string().min(1),
+  slotId: z.string().min(1),
+  assignedAt: IsoTimestamp,
+  updatedAt: IsoTimestamp,
+});
+export type EquipmentAssignment = z.infer<typeof EquipmentAssignment>;
+
 export const AccountDocument = z.object({
   schemaVersion: z.literal(ACCOUNT_SCHEMA_VERSION),
   createdAt: IsoTimestamp,
@@ -180,6 +201,12 @@ export const AccountDocument = z.object({
    * at the same schemaVersion. Ship data is never touched.
    */
   equipment: z.array(EquipmentCopy).default([]),
+  /**
+   * Additive and defaulted, exactly like `reviews` and `equipment`: an account
+   * file written before loadouts existed has no `assignments` key and still
+   * loads, at the same schemaVersion. Ship and inventory data are untouched.
+   */
+  assignments: z.array(EquipmentAssignment).default([]),
 });
 export type AccountDocument = z.infer<typeof AccountDocument>;
 
@@ -199,6 +226,7 @@ export function emptyAccount(createdAt: string): AccountDocument {
     ships: [],
     reviews: [],
     equipment: [],
+    assignments: [],
   };
 }
 

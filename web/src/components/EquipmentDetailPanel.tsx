@@ -320,7 +320,9 @@ export function EquipmentDetailPanel({
                   </div>
                 )}
                 <p className="field__hint">
-                  Hull types only. Assigning a copy to a ship is not implemented yet.
+                  Which hulls may carry this as a main armament and which as a secondary. A
+                  slot also has to accept the item&rsquo;s type — equip a copy from a ship&rsquo;s
+                  Loadout.
                 </p>
               </section>
 
@@ -404,11 +406,24 @@ export function EquipmentDetailPanel({
                               <span className="copy__id" title={copy.copyId}>
                                 {copy.copyId.slice(0, 8)}
                               </span>
-                              <span className="copy__when">
-                                added {formatTimestamp(copy.addedAt)}
-                              </span>
+                              {copy.assignment === null ? (
+                                <span className="copy__when">Unassigned</span>
+                              ) : (
+                                <span className="copy__equipped">
+                                  Equipped on{" "}
+                                  {copy.assignment.shipName ??
+                                    `UNRESOLVED [${copy.assignment.shipId}]`}
+                                  {copy.assignment.slotPosition !== null
+                                    ? ` · Slot ${copy.assignment.slotPosition}`
+                                    : ""}
+                                  {copy.assignment.slotLabel !== null
+                                    ? ` / ${copy.assignment.slotLabel}`
+                                    : ""}
+                                </span>
+                              )}
                             </span>
                             <span className="copy__actions">
+                              {/* Editing enhancement stays available while equipped. */}
                               <button
                                 type="button"
                                 className="button button--sm"
@@ -422,18 +437,30 @@ export function EquipmentDetailPanel({
                               >
                                 Edit
                               </button>
-                              <button
-                                type="button"
-                                className="button button--sm"
-                                disabled={saving}
-                                onClick={() => {
-                                  setConfirmRemoveId(copy.copyId);
-                                  setEditingCopyId(null);
-                                  setFormError(null);
-                                }}
-                              >
-                                Remove
-                              </button>
+                              {copy.assignment === null ? (
+                                <button
+                                  type="button"
+                                  className="button button--sm"
+                                  disabled={saving}
+                                  onClick={() => {
+                                    setConfirmRemoveId(copy.copyId);
+                                    setEditingCopyId(null);
+                                    setFormError(null);
+                                  }}
+                                >
+                                  Remove
+                                </button>
+                              ) : (
+                                // An equipped copy cannot be deleted — unequip it first.
+                                <button
+                                  type="button"
+                                  className="button button--sm"
+                                  disabled
+                                  title="Unequip this copy from its ship before deleting it."
+                                >
+                                  Remove
+                                </button>
+                              )}
                             </span>
                           </>
                         )}

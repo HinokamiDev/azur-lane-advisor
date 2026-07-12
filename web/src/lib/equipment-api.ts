@@ -3,7 +3,10 @@ import {
   ApiEquipmentDetailResponse,
   ApiInventorySummary,
   ApiErrorBody,
+  ApiShipLoadoutResponse,
+  ApiSlotCandidates,
   type ApiAddCopiesRequest,
+  type ApiAssignRequest,
   type ApiUpdateCopyRequest,
 } from "../../../src/web-api/schemas.ts";
 import { ApiError } from "./api.ts";
@@ -92,4 +95,41 @@ export function removeEquipmentCopy(copyId: string): Promise<ApiEquipmentDetailR
   return request(`/equipment/copies/${encodeURIComponent(copyId)}`, ApiEquipmentDetailResponse, {
     method: "DELETE",
   });
+}
+
+/* ---------------------------------------------------------------------------
+ * Ship loadouts.
+ * ------------------------------------------------------------------------- */
+
+export function fetchShipLoadout(shipId: string): Promise<ApiShipLoadoutResponse> {
+  return request(`/ships/${encodeURIComponent(shipId)}/loadout`, ApiShipLoadoutResponse);
+}
+
+export function fetchSlotCandidates(shipId: string, slotId: string): Promise<ApiSlotCandidates> {
+  return request(
+    `/ships/${encodeURIComponent(shipId)}/slots/${encodeURIComponent(slotId)}/candidates`,
+    ApiSlotCandidates,
+  );
+}
+
+/** Assign ONE exact physical copy to ONE exact slot. */
+export function assignEquipment(
+  shipId: string,
+  slotId: string,
+  body: ApiAssignRequest,
+): Promise<ApiShipLoadoutResponse> {
+  return request(
+    `/ships/${encodeURIComponent(shipId)}/slots/${encodeURIComponent(slotId)}/assign`,
+    ApiShipLoadoutResponse,
+    { method: "POST", body },
+  );
+}
+
+/** Remove ONLY this slot's assignment. */
+export function unassignSlot(shipId: string, slotId: string): Promise<ApiShipLoadoutResponse> {
+  return request(
+    `/ships/${encodeURIComponent(shipId)}/slots/${encodeURIComponent(slotId)}`,
+    ApiShipLoadoutResponse,
+    { method: "DELETE" },
+  );
 }

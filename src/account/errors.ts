@@ -15,7 +15,10 @@ export type AccountErrorCode =
   | "equipment-not-found"
   | "equipment-copy-not-found"
   | "invalid-enhancement"
-  | "invalid-copy-count";
+  | "invalid-copy-count"
+  | "assignment-not-found"
+  | "incompatible-assignment"
+  | "copy-is-equipped";
 
 export class AccountError extends Error {
   readonly code: AccountErrorCode;

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
 import { Equipment, Ship, Skill } from "../normalization/schemas.ts";
-import { HULL_TYPES } from "../normalization/catalogs.ts";
+import { EQUIPMENT_TYPES, HULL_TYPES } from "../normalization/catalogs.ts";
 import { lookup } from "../normalization/lookup.ts";
 import { MASTER_DIR_REL } from "../normalization/sync.ts";
 
@@ -19,6 +19,30 @@ export interface MasterSkillView {
   readonly maxLevel: number;
 }
 
+/**
+ * One real equipment slot, derived from master `ship.equipmentSlots`.
+ *
+ * Every one of the 877 ships has exactly 5 slots, indexed 1..5. Slots 1-3 are
+ * weapon slots whose accepted equipment types vary by hull; slots 4-5 accept
+ * `auxiliary` (and, on some hulls, `asw_bomber`). Nothing here is invented:
+ * `allowedTypeIds` is master's own `equipmentTypes` list, and `efficiency` is
+ * master's own value.
+ *
+ * `slotId` is a stable machine identity derived from the deterministic slot
+ * index — never from a translated label.
+ */
+export interface MasterShipSlot {
+  readonly slotId: string;
+  readonly position: number;
+  /** Derived from the accepted types: a slot that accepts `auxiliary` is an aux slot. */
+  readonly role: "weapon" | "auxiliary";
+  readonly allowedTypeIds: readonly number[];
+  /** Canonical equipment type codes, e.g. ["cl_gun"]. */
+  readonly allowedTypes: readonly string[];
+  /** Master's own slot efficiency. Display only — it is NOT a compatibility rule. */
+  readonly efficiency: number;
+}
+
 export interface MasterShipView {
   readonly id: string;
   readonly name: string;
@@ -26,6 +50,7 @@ export interface MasterShipView {
   readonly faction: string;
   readonly hullType: string;
   readonly skills: readonly MasterSkillView[];
+  readonly slots: readonly MasterShipSlot[];
 }
 
 /** One stat line, at +0 and at the item's real maximum enhancement. */
@@ -55,6 +80,11 @@ export interface MasterEquipmentView {
   readonly equippableMain: readonly string[];
   /** Hull types that may equip this in a SUB slot (allow-list of hull codes). */
   readonly equippableSub: readonly string[];
+  /**
+   * Hull types this item may NOT be equipped on — master's `hullRestriction`,
+   * which is an EXCLUSION list (most items exclude ixs/ixv/ixm).
+   */
+  readonly hullRestriction: readonly string[];
   readonly stats: readonly MasterEquipmentStat[];
 }
 
@@ -86,6 +116,7 @@ function equipmentView(e: Equipment): MasterEquipmentView {
     // and is deliberately not surfaced as compatibility.)
     equippableMain: hullCodes(e.equippableMain),
     equippableSub: hullCodes(e.equippableSub),
+    hullRestriction: hullCodes(e.hullRestriction),
     stats: e.stats.map((s) => ({
       stat: s.stat,
       base: s.values[0] ?? 0,
@@ -96,6 +127,28 @@ function equipmentView(e: Equipment): MasterEquipmentView {
 
 function shipName(s: Ship): string {
   return s.names.en ?? s.names.global ?? s.names.code ?? s.id;
+}
+
+/** Stable, machine-readable slot identity. Derived from the deterministic index. */
+export function slotIdFor(position: number): string {
+  return `slot-${position}`;
+}
+
+const AUXILIARY_TYPE_ID = 10;
+
+function shipSlots(s: Ship): MasterShipSlot[] {
+  return [...s.equipmentSlots]
+    .sort((a, b) => a.slotIndex - b.slotIndex)
+    .map((slot) => ({
+      slotId: slotIdFor(slot.slotIndex),
+      position: slot.slotIndex,
+      role: slot.equipmentTypes.includes(AUXILIARY_TYPE_ID) ? "auxiliary" : "weapon",
+      allowedTypeIds: [...slot.equipmentTypes].sort((a, b) => a - b),
+      allowedTypes: [...slot.equipmentTypes]
+        .sort((a, b) => a - b)
+        .map((t) => EQUIPMENT_TYPES[t] ?? String(t)),
+      efficiency: slot.efficiency,
+    }));
 }
 
 /**
@@ -118,6 +171,7 @@ function shipView(s: Ship, skillsById: ReadonlyMap<string, Skill>): MasterShipVi
     faction: s.faction.code,
     hullType: s.hullType.code,
     skills,
+    slots: shipSlots(s),
   };
 }
 

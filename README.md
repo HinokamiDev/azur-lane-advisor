@@ -24,10 +24,13 @@ Implemented:
 
 - **Ship catalog + Equipment web UI** (`npm run web:dev`) — browse ships and
   equipment, edit your Dock, and track equipment as individual physical copies.
+- **Ship equipment loadouts** — assign one physical copy to one real ship slot,
+  validated against master data. See [Ship loadouts](#ship-loadouts).
 
 Not yet implemented:
 
-- Assigning equipment to ships, slot validation, fleet building, optimization.
+- Fleet building, fleet positions, scoring, optimization, automatic equipment
+  selection.
 - Augment, retrofit, affinity, oath, and duplicate-ship tracking.
 - Account screenshot import, OCR.
 - Recommendation logic and tier lists.
@@ -115,11 +118,49 @@ Enhancement is validated against each item's **real maximum from master data**,
 which is per-item — the observed caps are +3, +6, +7, +10, +11, and +13, so no
 fixed cap is assumed.
 
-Not yet: **equipment cannot be assigned to a ship**, and there is no fleet
-builder or optimizer. Compatibility is shown as hull types only; it is not
-evaluated against your ships. Equipment icons load remotely at display time and
-**80 of 928 items have no icon** — those show a placeholder. Inventory stays in
-the same local account file and requires no cloud service.
+A copy can be **equipped to a ship slot** — see [Ship loadouts](#ship-loadouts).
+An equipped copy reports where it sits (`Equipped on Belfast · Slot 1 / CL Gun`)
+and cannot be deleted until it is unequipped; its enhancement stays editable
+while equipped.
+
+There is no fleet builder or optimizer. Equipment icons load remotely at display
+time and **80 of 928 items have no icon** — those show a placeholder. Inventory
+stays in the same local account file and requires no cloud service.
+
+### Ship loadouts
+
+A ship's detail panel has a **Loadout** section listing that ship's **real
+slots**, taken from master data (`ship.equipmentSlots`) — never invented. Empty
+slots offer **Assign**; the picker lists only the physical copies you own that
+actually fit, and **Remove** unequips just that one slot.
+
+An assignment is accepted only if **all** of these hold:
+
+1. **The slot accepts the item's type.** Each slot carries master's own accepted
+   equipment-type list. This is what distinguishes a main slot from a secondary
+   one: a CA's slot 1 accepts `ca_gun`, while its slot 2 accepts `dd_gun` — that
+   slot *is* the secondary battery.
+2. **The item's hull allow-lists accept the hull.** Equipment carries
+   `equippableMain` and `equippableSub` — the hulls that may carry it as a
+   primary armament and as a secondary. A CL gun lists `cl` under *main*; a DD
+   gun lists `ca` under *sub*, which is how a heavy cruiser legitimately mounts
+   destroyer guns as its secondaries.
+3. **The item's `hullRestriction` does not exclude the hull.** This is an
+   *exclusion* list and it **overrides** the allow-list: two records (SY-1
+   Missile, SY-1A) name `dd` in both, and the restriction wins.
+
+Main-versus-secondary is therefore never guessed from a slot's index or role —
+it falls out of `(hull, equipment type)`, which the data determines
+unambiguously (of the 89 hull/type pairs that occur, none is classified
+inconsistently).
+
+Two invariants are enforced on every write: one physical copy is equipped in at
+most **one** place, and one slot holds at most **one** copy.
+
+Assignments store only `copyId`, `shipId`, `slotId`, and timestamps. No name,
+type, icon, or compatibility data enters your account file — all of it resolves
+from current master data at display time. Account files written before loadouts
+existed load unchanged, with an empty assignment list.
 
 ```
 npm run web:dev        # prepare the browser catalog, then start the dev server
@@ -388,4 +429,12 @@ icons, and other assets are **not** relicensed under GPL by this project.
 - MrLar's retrofit coverage is not guaranteed to be complete for every
   in-game retrofit.
 - Lycoris coverage is not the ship-existence oracle: Alsace META is absent.
-- Personal account state is out of scope.
+- Loadouts validate **placement**, not **strength**: nothing scores, ranks, or
+  recommends a fit, and nothing is auto-equipped.
+- Slot **efficiency** is displayed but is not a compatibility rule, and is not
+  applied to stats.
+- No ship has a slot accepting the `missile` type, so the two self-contradicting
+  missile records are unreachable in practice — the restriction rule is enforced
+  regardless.
+- Loadouts are per-ship only. There are no fleets, fleet positions, or flagship
+  rules.

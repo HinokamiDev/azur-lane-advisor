@@ -376,6 +376,7 @@ describe("master-data resolution", () => {
       ],
       reviews: [],
       equipment: [],
+      assignments: [],
     };
 
     const service = makeService();

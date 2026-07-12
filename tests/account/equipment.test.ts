@@ -240,6 +240,7 @@ describe("account file boundaries", () => {
           updatedAt: "2026-07-11T10:00:00.000Z",
         },
       ],
+      assignments: [],
     };
 
     const service = makeService();

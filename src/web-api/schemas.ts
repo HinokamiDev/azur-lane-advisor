@@ -133,6 +133,21 @@ export const ApiEquipmentCopy = z.object({
   enhancement: z.number().int().nonnegative(),
   addedAt: z.string().min(1),
   updatedAt: z.string().min(1),
+  /**
+   * Where this physical copy is equipped, or null when it is unassigned.
+   * Declared lazily below (ApiCopyAssignment is defined further down) via
+   * `assignment`, which the handler always populates.
+   */
+  assignment: z
+    .object({
+      shipId: z.string().min(1),
+      slotId: z.string().min(1),
+      shipName: z.string().nullable(),
+      slotLabel: z.string().nullable(),
+      slotPosition: z.number().int().nullable(),
+    })
+    .nullable()
+    .default(null),
 });
 export type ApiEquipmentCopy = z.infer<typeof ApiEquipmentCopy>;
 
@@ -191,3 +206,108 @@ export const ApiEquipmentDetailResponse = z.object({
   equipment: ApiEquipmentDetail,
 });
 export type ApiEquipmentDetailResponse = z.infer<typeof ApiEquipmentDetailResponse>;
+
+/* ---------------------------------------------------------------------------
+ * Ship loadouts — one exact physical copy in one exact slot.
+ * ------------------------------------------------------------------------- */
+
+/** A real slot, derived from master `ship.equipmentSlots`. */
+export const ApiSlot = z.object({
+  slotId: z.string().min(1),
+  position: z.number().int().positive(),
+  role: z.enum(["weapon", "auxiliary"]),
+  /** Canonical equipment type codes this slot accepts. */
+  allowedTypes: z.array(z.string()),
+  /** Display label derived from the canonical type codes — never a stored string. */
+  label: z.string().min(1),
+  /** Master's own slot efficiency. Display only; not a compatibility rule. */
+  efficiency: z.number(),
+});
+export type ApiSlot = z.infer<typeof ApiSlot>;
+
+/** Master display info for an equipped copy, resolved live. */
+export const ApiEquippedItem = z.object({
+  copyId: z.string().min(1),
+  equipmentId: z.string().min(1),
+  enhancement: z.number().int().nonnegative(),
+  /** Null when the equipment no longer resolves in current master data. */
+  name: z.string().nullable(),
+  type: z.string().nullable(),
+  rarity: z.string().nullable(),
+  rarityCode: z.string().nullable(),
+  icons: z.array(z.string().url()),
+});
+export type ApiEquippedItem = z.infer<typeof ApiEquippedItem>;
+
+export const ApiLoadoutSlot = z.object({
+  slot: ApiSlot,
+  /** Null when the slot is empty. */
+  equipped: ApiEquippedItem.nullable(),
+});
+export type ApiLoadoutSlot = z.infer<typeof ApiLoadoutSlot>;
+
+/** A stored assignment that no longer resolves. Preserved, never deleted. */
+export const ApiUnresolvedAssignment = z.object({
+  copyId: z.string().min(1),
+  shipId: z.string().min(1),
+  slotId: z.string().min(1),
+  problems: z.array(z.string()),
+});
+export type ApiUnresolvedAssignment = z.infer<typeof ApiUnresolvedAssignment>;
+
+export const ApiShipLoadout = z.object({
+  shipId: z.string().min(1),
+  shipName: z.string().min(1),
+  hull: z.string().min(1),
+  /** Whether the ship is in the personal Dock. Equipment needs it to be. */
+  inDock: z.boolean(),
+  slots: z.array(ApiLoadoutSlot),
+  unresolved: z.array(ApiUnresolvedAssignment),
+});
+export type ApiShipLoadout = z.infer<typeof ApiShipLoadout>;
+
+export const ApiShipLoadoutResponse = z.object({ loadout: ApiShipLoadout });
+export type ApiShipLoadoutResponse = z.infer<typeof ApiShipLoadoutResponse>;
+
+/** One owned copy offered for a slot, with master display data resolved. */
+export const ApiCandidateCopy = z.object({
+  copyId: z.string().min(1),
+  equipmentId: z.string().min(1),
+  enhancement: z.number().int().nonnegative(),
+  name: z.string().nullable(),
+  type: z.string().nullable(),
+  rarity: z.string().nullable(),
+  rarityCode: z.string().nullable(),
+  icons: z.array(z.string().url()),
+});
+export type ApiCandidateCopy = z.infer<typeof ApiCandidateCopy>;
+
+export const ApiIncompatibleCopy = z.object({
+  copy: ApiCandidateCopy,
+  /** Structured reasons — preserved even when the UI only shows a count. */
+  reasons: z.array(z.object({ reason: z.string().min(1), detail: z.string().min(1) })),
+});
+export type ApiIncompatibleCopy = z.infer<typeof ApiIncompatibleCopy>;
+
+export const ApiSlotCandidates = z.object({
+  shipId: z.string().min(1),
+  slot: ApiSlot,
+  compatible: z.array(ApiCandidateCopy),
+  assignedElsewhere: z.array(ApiCandidateCopy),
+  incompatible: z.array(ApiIncompatibleCopy),
+});
+export type ApiSlotCandidates = z.infer<typeof ApiSlotCandidates>;
+
+export const ApiAssignRequest = z.object({ copyId: z.string().min(1) });
+export type ApiAssignRequest = z.infer<typeof ApiAssignRequest>;
+
+/** Where an owned copy is currently equipped. */
+export const ApiCopyAssignment = z.object({
+  shipId: z.string().min(1),
+  slotId: z.string().min(1),
+  /** Resolved from current master data. Null when the ship no longer resolves. */
+  shipName: z.string().nullable(),
+  slotLabel: z.string().nullable(),
+  slotPosition: z.number().int().nullable(),
+});
+export type ApiCopyAssignment = z.infer<typeof ApiCopyAssignment>;
