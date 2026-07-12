@@ -15,6 +15,7 @@ import {
 } from "./catalogs.ts";
 import type { LoadedSources, MrLarShip, RawEnShipDataByType } from "./loaders.ts";
 import { buildSkillParameters } from "./skill-parameters.ts";
+import { extractSelfStatBuffs } from "./skill-effects.ts";
 import type {
   Augment,
   Equipment,
@@ -851,6 +852,18 @@ export function normalizeSkills(
       });
     }
 
+    // Conservative, high-confidence self stat buffs, INFERRED from the English
+    // description. Not structured game data — the magnitude is never read from
+    // the text, only bound to an existing parameter index.
+    const inferred = extractSelfStatBuffs(sk.description, bound.parameters);
+    if (inferred.effects.length > 0) {
+      add("inferredEffects", {
+        ...prov("mrlar-azur-lane-data", MRLAR_SKILLS_PATH, canonicalId, mrlar.commit),
+        transformation:
+          "inferred from English description text (self stat-buff extractor); magnitude resolved via parameterIndex",
+      });
+    }
+
     const record: Skill = {
       id: canonicalId,
       sourceIds,
@@ -862,6 +875,7 @@ export function normalizeSkills(
       values,
       opsiValues: Array.isArray(sk.opsi_values) ? sk.opsi_values : null,
       parameters: bound.parameters,
+      inferredEffects: inferred.effects,
       iconRef: sk.icon ?? null,
       provenance,
       warnings: bound.warnings,
@@ -901,6 +915,8 @@ export function normalizeSkills(
       // No structured values reach this pass, so there is nothing to bind. A
       // description that still references $N is surfaced as a warning.
       parameters: [],
+      // With no parameters, no effect can bind a magnitude, so none is inferred.
+      inferredEffects: [],
       iconRef: null,
       provenance,
       warnings: [
@@ -935,6 +951,7 @@ export function normalizeSkills(
         values: [],
         opsiValues: null,
         parameters: [],
+        inferredEffects: [],
         iconRef: null,
         provenance,
         warnings: [

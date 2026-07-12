@@ -24,6 +24,12 @@ Implemented:
   preserved. This normalizes *magnitudes*, **not effects**: it does not identify
   stats, targets, triggers or roles, which exist only in localized prose. Measure
   it with `npm run skills:audit`; see [docs/skill-data-audit.md](docs/skill-data-audit.md).
+- **Inferred self stat buffs** — a conservative extractor reads *"increases this
+  ship's FP by `$1`"* out of the English description and records it as an
+  `inferredEffect` pointing at the parameter that holds the magnitude. These are
+  **inferred from text, not structured game data** (every record says so), they
+  cover only buffs to the ship's **own** stats, and coverage is intentionally
+  incomplete — **no inferred effect means "not confident", never "no buff"**.
 - **Personal Dock tracker** (`npm run account`) — ships, levels, skill levels,
   observations, changes, and confirmations, stored locally. See
   [Personal Dock tracker](#personal-dock-tracker).

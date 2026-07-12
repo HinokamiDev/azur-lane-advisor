@@ -261,6 +261,154 @@ each level. It does **not** know which stat a value applies to, whom it targets,
 when it triggers, how long it lasts, or what role the ship plays. Those remain
 tier C, recoverable only from prose.
 
+## Inferred effects: self stat buffs
+
+**Implemented, and text-derived.** `Skill.inferredEffects` carries effects read
+out of the **English description prose**. This is the first — and so far only —
+place in the pipeline that *infers* anything.
+
+> **These are not structured game data.** No local source carries structured
+> skill effects at all, so the only way to know that `$1` is a firepower buff is
+> to read the sentence. Every record says so: `source: "description-text"`,
+> `confidence: "high"`.
+>
+> **Coverage is intentionally incomplete.** The extractor rejects rather than
+> guesses. **The absence of an inferred effect does not mean the skill has no
+> buff** — it means the extractor was not confident.
+
+Only ONE class is extracted: a buff the skill applies to **this ship's own
+stats**. Ally, fleet, faction and hull-targeted buffs, debuffs, damage, heals,
+shields, triggers, durations, probabilities and roles are all out of scope.
+
+### Shape
+
+```jsonc
+{
+  "family": "stat-buff",
+  "target": "self",
+  "stat": "fp",              // canonical code
+  "parameterIndex": 1,       // -> Skill.parameters[].index
+  "confidence": "high",
+  "source": "description-text",
+  "evidence": "Increases this ship's FP by $1"
+}
+```
+
+**The magnitude is never stored on the effect and never parsed from text.**
+`parameterIndex` points at an existing normalized parameter, so the value at a
+given level is resolved through the structured layer and can never drift from it.
+
+### Supported grammar
+
+```text
+increase[s|d] <SELF> <STAT>[, <STAT>, and <STAT>] by $N
+```
+
+- **`<SELF>` must be stated outright**: `this ship's`, `own`, `its own`,
+  `her own`, `his own`. A self target is **never** inferred from the absence of
+  another target. A bare anaphoric `its` is rejected — its antecedent is not
+  certain.
+- **A stat list sharing one placeholder is deterministic** and is the only
+  multi-stat form that occurs: `"increases this ship's FP, AA, and RLD by $1"`
+  yields three effects, each bound to `$1`.
+- **The ambiguous form `"FP and TRP by $1 and $2"` is rejected on principle.**
+  It occurs **zero** times in current data; the rule exists so it can never
+  start being silently mis-bound after a future sync.
+- A repeated placeholder produces one effect, not two.
+- MrLar `{game claim|corrective note}` annotations are flattened to the claim
+  before matching, so a clause can never be read across an editorial note. This
+  is the only text surgery performed, which is why `evidence` is a stable span of
+  the flattened text.
+
+### Canonical stat vocabulary
+
+Codes follow the project's existing convention (the keys of `ship.baseStats`),
+which is why accuracy is **`hit`**, not `acc`.
+
+| Code | Accepted phrases |
+| --- | --- |
+| `fp` | FP, Firepower |
+| `trp` | TRP, Torpedo |
+| `avi` | AVI, Aviation |
+| `aa` | AA, Anti-Air |
+| `rld` | RLD, Reload |
+| `eva` | EVA, Evasion, Evasion Rate |
+| `hit` | ACC, Accuracy, Hit |
+| `asw` | ASW, Anti-Submarine Warfare |
+| `spd` | SPD, Speed |
+| `hp` | HP, Health |
+| `crit_rate` | Crit Rate, Critical Rate |
+| `crit_damage` | Crit DMG, Crit Damage, Critical Damage |
+
+`crit_rate` and `crit_damage` have **no `baseStats` counterpart** — they are real,
+frequently buffed quantities in the prose but are not ship base stats. A consumer
+must not assume every code resolves against a ship's base stats.
+
+**Deliberately refused**, however common: `damage` / `DMG` / `DMG dealt` (the
+most frequent self-buff phrase after the real stats, 56 occurrences),
+`damage taken`, `offense`, `performance`, `combat effectiveness`, `efficiency`.
+These are outcomes, not ship attributes; mapping `DMG dealt` to `fp` would be an
+invention.
+
+Weapon-**qualified** stats are also refused: `Main Gun Crit Rate`,
+`torpedo Crit DMG`, `AA Gun Efficiency`. The concept is recognized but the scope
+is not modelled, so they are rejected as `unsupported-pattern` rather than
+flattened into an unscoped buff.
+
+### Acceptance rules
+
+An effect is emitted only when **all** hold: the direction is `increase`; the
+target is explicitly self; every token in the stat phrase resolves to a canonical
+code; the clause contains an explicit `$N`; that parameter exists, is referenced,
+and **every one of its levels** is `percent` or `scalar`; the binding is
+unambiguous; and no negation applies.
+
+### Coverage
+
+| Measure | Count |
+| --- | ---: |
+| Candidate clauses | 2,186 |
+| **Accepted effects** | **1,319** |
+| Accepted skills | 728 |
+| Accepted ship-attached skills | 571 (**31.7%** of the 1,801 ship skills) |
+| Rejected candidates | 867 |
+| Bound parameter is `percent` | 1,307 |
+| Bound parameter is `scalar` | 12 |
+
+Effects by stat: `fp` 379 · `eva` 200 · `aa` 158 · `hit` 153 · `trp` 146 ·
+`rld` 112 · `avi` 91 · `crit_rate` 40 · `asw` 17 · `crit_damage` 14 · `spd` 9.
+No self `hp` buff was found; the vocabulary supports one if it appears.
+
+### Rejection reasons
+
+| Reason | Count | Real example |
+| --- | ---: | --- |
+| `non-self-target` | 312 | `Increases the FP of all DDs in your fleet by $1` |
+| `target-ambiguous` | 294 | `increases the DMG of this ship's next Main Gun volley by $2` |
+| `stat-unrecognized` | 161 | `increases own damage by $1` |
+| `binding-ambiguous` | 49 | `increases its DMG taken by Javelin by $2` |
+| `unsupported-pattern` | 44 | `Increases this ship's torpedo DMG dealt by $1` |
+| `parameter-missing` | 6 | `increases this ship's ACC and EVA by $2` (no `$2` slot) |
+| `negative-modifier` | 1 | `increases this ship's DMG to enemy BBs (but not BCs or BBVs) by $1` |
+
+Two further reasons exist as guards and do not fire on current data:
+`parameter-nonnumeric` (a prose or `Lv.N` parameter cannot express a magnitude)
+and `parameter-unreferenced` (unreachable, since a `$N` found in the description
+is referenced by definition).
+
+### Limitations
+
+- **31.7% of ship skills** carry an inferred effect. The other 68% are silence,
+  not absence.
+- A **single unrecognized token rejects the whole clause** — `"FP and Spread
+  Range by $1"` yields nothing, not even the FP buff. Conservative on purpose.
+- No trigger, duration, cooldown, probability or stacking is interpreted. An
+  effect gated behind `20% chance ... for 8s` looks identical to a permanent one.
+- Weapon-scoped and armor-scoped buffs are dropped entirely.
+- Precision is not formally measured. Every accepted clause was eyeballed against
+  the real corpus and the grammar is narrow, but no ground truth exists to score
+  against.
+
 ## Coverage by effect family
 
 Every semantic family below was measured by matching the **description prose** of
@@ -381,22 +529,24 @@ optimiser would actually want — *who* is buffed, *which* stat, *when* — is t
 
 ## Recommended first production slice
 
-**Step 1 is done.** The magnitude table is normalized: `$N` → `values[N-1]` →
-per-level value, with strict token classification, `numericValue` only where
-unambiguous, and every irregularity surfaced as a warning rather than coerced.
-See [The normalized parameter layer](#the-normalized-parameter-layer).
+**Step 1 done** — the [parameter layer](#the-normalized-parameter-layer)
+normalizes magnitudes exactly.
+
+**Step 3 done, narrowly** — [self stat buffs](#inferred-effects-self-stat-buffs)
+are extracted from prose at high confidence, covering 31.7% of ship skills, with
+every rejection counted.
 
 Remaining, in order:
 
 2. **Expose `type` as the coarse structured prior it is** — offensive / support /
-   defensive / equip — and label it as coarse, never as a role.
-3. **A conservative, high-precision text extractor for ONE family.** Start with
-   `stat-buff` (1,098 skills, the largest and most templated). It must be gated
-   behind an explicit `confidence` field and a `source: "description-text"`
-   provenance marker, so it can never be mistaken for structured data. It should
-   bind an extracted stat to an existing `parameters[i]` by placeholder index —
-   the magnitude is already solved; only the *binding* is being inferred.
+   defensive / equip — labelled as coarse, never as a role.
+4. **High-confidence ally / fleet-targeted stat buffs.** The next-largest and
+   most templated family: `"Increases the FP of all DDs in your fleet by $1"`
+   (312 clauses were rejected as `non-self-target` — they are exactly this
+   family). It needs a target model (hull class, faction, fleet side) that the
+   self extractor deliberately does not have, and each of those dimensions must
+   bind to structured ship data (`hullType`, `faction`, `formationSide`) rather
+   than to free text.
 
-Anything that claims a ship's *role* today would be inventing structure the data
-does not have. Scoring and synergy must wait for step 3 to prove itself, with
-measured precision, on a family this audit can count.
+Roles, synergy and scoring remain out of reach: they need targeted buffs, and
+targeted buffs need step 4.

@@ -247,6 +247,61 @@ export const SkillParameter = z.object({
 });
 export type SkillParameter = z.infer<typeof SkillParameter>;
 
+/**
+ * Canonical stat codes, matching the project's existing convention — these are
+ * the keys of `ship.baseStats`, which is why accuracy is `hit`, not `acc`.
+ *
+ * `crit_rate` and `crit_damage` are the two exceptions: they are real, commonly
+ * buffed quantities in the prose but have NO `baseStats` counterpart, so a
+ * consumer must not assume every code resolves against a ship's base stats.
+ */
+export const StatCode = z.enum([
+  "fp",
+  "trp",
+  "avi",
+  "aa",
+  "rld",
+  "eva",
+  "hit",
+  "asw",
+  "spd",
+  "hp",
+  "crit_rate",
+  "crit_damage",
+]);
+export type StatCode = z.infer<typeof StatCode>;
+
+/**
+ * An effect INFERRED FROM ENGLISH DESCRIPTION TEXT. Not structured game data.
+ *
+ * No local source carries structured skill effects (see docs/skill-data-audit.md),
+ * so this is read out of prose and is fallible by construction. It is marked as
+ * such on every record — `source` and `confidence` exist precisely so that a
+ * consumer can never mistake an inference for a fact the game asserts.
+ *
+ * The magnitude is NOT stored here. `parameterIndex` points at an existing
+ * normalized `parameters[i]`, so the value at a given level is resolved through
+ * the structured layer and can never drift from it.
+ *
+ * Coverage is deliberately incomplete: no inferred effect means "the extractor
+ * was not confident", NEVER "this skill has no buff".
+ */
+export const InferredEffect = z.object({
+  /** Only one family is extracted today. */
+  family: z.literal("stat-buff"),
+  /** Only a buff on the ship's OWN stats is extracted today. */
+  target: z.literal("self"),
+  stat: StatCode,
+  /** Refers to `Skill.parameters[].index`. The magnitude lives there, not here. */
+  parameterIndex: z.number().int().positive(),
+  confidence: z.literal("high"),
+  /** This is an inference from prose, and says so. */
+  source: z.literal("description-text"),
+  /** The exact clause the inference was drawn from. */
+  evidence: z.string().min(1),
+});
+export type InferredEffect = z.infer<typeof InferredEffect>;
+
 export const Skill = z.object({
   id: z.string().min(1),
   sourceIds: SourceIdentifiers,
@@ -263,6 +318,12 @@ export const Skill = z.object({
    * Additive: `values` remains the untouched source of truth.
    */
   parameters: z.array(SkillParameter),
+  /**
+   * Effects INFERRED from the English description. Additive, and explicitly not
+   * structured game data — see {@link InferredEffect}. Empty means "not
+   * confidently extractable", never "no such effect".
+   */
+  inferredEffects: z.array(InferredEffect),
   iconRef: z.union([z.string(), z.number().int()]).nullable(),
   provenance: ProvenanceMap,
   warnings: z.array(z.string()),

@@ -7,6 +7,11 @@ import {
   numericValueOf,
   placeholderIndices,
 } from "../normalization/skill-parameters.ts";
+import {
+  extractSelfStatBuffs,
+  statVocabulary,
+  type RejectionReason,
+} from "../normalization/skill-effects.ts";
 import { MASTER_DIR_REL } from "../normalization/sync.ts";
 
 /**
@@ -92,6 +97,28 @@ export interface ParameterLayerCounts {
   readonly warningCategories: Readonly<Record<string, number>>;
 }
 
+/**
+ * The ONE inferred-effect class extracted so far: self stat buffs, read out of
+ * the English description. Text-derived, deliberately incomplete.
+ */
+export interface InferredEffectCounts {
+  readonly candidateClauses: number;
+  readonly acceptedEffects: number;
+  readonly acceptedSkills: number;
+  /** Of the ship-attached skills specifically. */
+  readonly acceptedShipSkills: number;
+  readonly shipSkillCoveragePercent: number;
+  readonly rejectedCandidates: number;
+  readonly rejectionsByReason: Readonly<Record<string, number>>;
+  readonly effectsByStat: Readonly<Record<string, number>>;
+  /** How the bound parameter's magnitude is expressed. */
+  readonly parameterPercent: number;
+  readonly parameterScalar: number;
+  readonly acceptedExamples: readonly string[];
+  readonly rejectedExamples: readonly string[];
+  readonly statVocabularySize: number;
+}
+
 /** Placeholder/value-slot disagreements, by category. */
 export interface MismatchCounts {
   /** The audit's original measure: skills WITH placeholders whose count != slots. */
@@ -158,6 +185,7 @@ export interface SkillAudit {
   readonly parameterisation: ParameterisationCounts;
   readonly parameterLayer: ParameterLayerCounts;
   readonly mismatches: MismatchCounts;
+  readonly inferredEffects: InferredEffectCounts;
   readonly variants: VariantCounts;
   readonly specialForms: SpecialFormCounts;
   readonly textSignals: readonly TextSignal[];
@@ -660,6 +688,75 @@ export function auditSkills(projectRoot: string): SkillAudit {
     else morePlaceholdersThanSlots += 1;
   }
 
+  // ---- inferred effects (TEXT-DERIVED) ----
+  const rejectionsByReason: Record<string, number> = {};
+  const effectsByStat: Record<string, number> = {};
+  const acceptedExamples: string[] = [];
+  const rejectedExamples: string[] = [];
+  const seenReasonExample = new Set<RejectionReason>();
+  let candidateClauses = 0;
+  let rejectedCandidates = 0;
+  let acceptedEffects = 0;
+  let acceptedSkills = 0;
+  let acceptedShipSkills = 0;
+  let parameterPercent = 0;
+  let parameterScalar = 0;
+
+  for (const skill of skills) {
+    const extraction = extractSelfStatBuffs(skill.description, skill.parameters);
+    candidateClauses += extraction.effects.length + extraction.rejected.length;
+
+    for (const rejection of extraction.rejected) {
+      rejectedCandidates += 1;
+      rejectionsByReason[rejection.reason] = (rejectionsByReason[rejection.reason] ?? 0) + 1;
+      // One real example per reason, taken deterministically (first encountered).
+      if (!seenReasonExample.has(rejection.reason)) {
+        seenReasonExample.add(rejection.reason);
+        rejectedExamples.push(
+          `[${skill.id}] ${rejection.reason}: "${rejection.evidence}"`,
+        );
+      }
+    }
+
+    if (skill.inferredEffects.length === 0) continue;
+    acceptedSkills += 1;
+    if (attachedCount.has(skill.id)) acceptedShipSkills += 1;
+    if (acceptedExamples.length < 6) {
+      const effect = skill.inferredEffects[0]!;
+      acceptedExamples.push(
+        `[${skill.id}] ${skill.name} -> ${effect.stat} = $${effect.parameterIndex}  "${effect.evidence}"`,
+      );
+    }
+
+    for (const effect of skill.inferredEffects) {
+      acceptedEffects += 1;
+      effectsByStat[effect.stat] = (effectsByStat[effect.stat] ?? 0) + 1;
+      const parameter = skill.parameters.find((p) => p.index === effect.parameterIndex);
+      // Acceptance already guarantees every level is percent or scalar.
+      if (parameter?.levels[0]?.kind === "percent") parameterPercent += 1;
+      else if (parameter?.levels[0]?.kind === "scalar") parameterScalar += 1;
+    }
+  }
+
+  const inferredEffects: InferredEffectCounts = {
+    candidateClauses,
+    acceptedEffects,
+    acceptedSkills,
+    acceptedShipSkills,
+    shipSkillCoveragePercent:
+      shipSkills.length === 0
+        ? 0
+        : Math.round((acceptedShipSkills / shipSkills.length) * 1000) / 10,
+    rejectedCandidates,
+    rejectionsByReason,
+    effectsByStat,
+    parameterPercent,
+    parameterScalar,
+    acceptedExamples,
+    rejectedExamples,
+    statVocabularySize: statVocabulary().length,
+  };
+
   const mismatches: MismatchCounts = {
     // The audit's original headline measure, kept comparable across commits.
     skillsWithPlaceholderSlotMismatch: parameterisation.placeholdersMismatchValueSlots,
@@ -679,6 +776,7 @@ export function auditSkills(projectRoot: string): SkillAudit {
     parameterisation,
     parameterLayer,
     mismatches,
+    inferredEffects,
     variants,
     specialForms,
     textSignals,
@@ -787,6 +885,45 @@ export function formatAudit(audit: SkillAudit): string {
   line(`  skills with non-contiguous placeholders  ${m.skillsWithNonContiguousPlaceholders}`);
   line();
 
+  const ie = audit.inferredEffects;
+  line("Inferred effects — self stat buffs [TEXT-DERIVED, NOT structured game data]");
+  line("  !! Extraction source is the ENGLISH DESCRIPTION TEXT, not a game field.");
+  line("  !! Coverage is INTENTIONALLY INCOMPLETE — the extractor rejects rather than guesses.");
+  line("  !! The absence of an inferred effect does NOT mean the skill has no buff.");
+  line();
+  line(`  candidate clauses              ${ie.candidateClauses}`);
+  line(`  accepted effects               ${ie.acceptedEffects}`);
+  line(`  accepted skills                ${ie.acceptedSkills}`);
+  line(`  accepted ship-attached skills  ${ie.acceptedShipSkills} (${ie.shipSkillCoveragePercent}% of ship skills)`);
+  line(`  rejected candidates            ${ie.rejectedCandidates}`);
+  line(`  stat vocabulary phrases        ${ie.statVocabularySize}`);
+  line(`  bound parameter is percent     ${ie.parameterPercent}`);
+  line(`  bound parameter is scalar      ${ie.parameterScalar}`);
+  line();
+
+  line("  effects by stat");
+  for (const [stat, n] of Object.entries(ie.effectsByStat).sort(
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+  )) {
+    line(`    ${stat.padEnd(12)} ${String(n).padStart(5)}`);
+  }
+  line();
+
+  line("  rejections by reason");
+  for (const [reason, n] of Object.entries(ie.rejectionsByReason).sort(
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+  )) {
+    line(`    ${reason.padEnd(24)} ${String(n).padStart(5)}`);
+  }
+  line();
+
+  line("  accepted examples");
+  for (const example of ie.acceptedExamples) line(`    ${example}`);
+  line();
+  line("  rejected examples (one per reason)");
+  for (const example of ie.rejectedExamples) line(`    ${example}`);
+  line();
+
   const v = audit.variants;
   line("Variants / template identity");
   line(`  distinct names                 ${v.distinctNames}`);
@@ -817,9 +954,11 @@ export function formatAudit(audit: SkillAudit): string {
   line();
 
   line("Bottom line: no local source carries structured skill EFFECTS.");
-  line("The parameter layer binds VALUES to PLACEHOLDERS and classifies tokens.");
-  line("It does NOT identify effects, stats, targets, triggers or roles — those");
-  line("exist only in the localized prose.");
+  line("The parameter layer binds VALUES to PLACEHOLDERS and classifies tokens —");
+  line("that layer is structured and exact.");
+  line("The inferred-effect layer is READ OUT OF ENGLISH PROSE. It is the only");
+  line("part of this pipeline that guesses, it guesses conservatively, and its");
+  line("silence means \"not confident\", never \"no such effect\".");
 
   return out.join("\n");
 }
