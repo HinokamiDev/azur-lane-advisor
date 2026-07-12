@@ -386,20 +386,20 @@ const FACTS: readonly FactSpec[] = [
     shape: "structured",
     optimizerSafe: false,
     priority: "high",
-    note: "!! stats[0] is LIMIT BREAK 0 — see the limit-break-mixing hazard. Also SPARSE PER HULL: see the stat-presence table",
+    note: "basis: limit-break-0, now DECLARED in ship.basis. Sparse per hull — see the stat-presence table. Prefer limitBreakStages[].stats",
     present: (s) => num(s.baseStats?.hp ?? null) && num(s.baseStats?.fp ?? null),
   },
   {
     category: "stats",
     fact: "armor class",
     status: "normalized",
-    normalizedField: "baseStats.armor",
+    normalizedField: "armor {code,label}",
     source: "MrLar stats[].armor",
     shape: "structured",
     optimizerSafe: false,
     priority: "high",
-    note: "RAW INTEGER 0/1/2 with no code mapping. Almost certainly light/medium/heavy, but nothing local SAYS so — it must be sourced, not assumed",
-    present: (s) => num(s.baseStats?.armor ?? null),
+    note: "a CODE (0/1/2), now explicit. LABEL IS NULL AND DEFERRED: no local source names the classes, and naming them would be game knowledge. NOT a magnitude — never scale or sum it",
+    present: (s) => s.armor !== null,
   },
   {
     category: "stats",
@@ -455,17 +455,14 @@ const FACTS: readonly FactSpec[] = [
   {
     category: "stats",
     fact: "per-limit-break stat blocks (LB0..LB3)",
-    status: "upstream-only",
-    normalizedField: null,
+    status: "normalized",
+    normalizedField: "limitBreakStages[].stats",
     source: "MrLar stats[0..3]",
     shape: "structured",
-    optimizerSafe: false,
+    optimizerSafe: true,
     priority: "high",
-    note: "All four stages exist upstream; we keep only stats[0]",
-    present: (s, c) => {
-      const stats = (up(c, "mrlar", s) as Row | undefined)?.["stats"];
-      return arr(stats) && stats.length > 1;
-    },
+    note: "every stage carries its OWN stat block. Sparse by hull — read via getShipStat(), which returns null and never NaN",
+    present: (s) => s.limitBreakStages.some((st) => st.stats !== null),
   },
   {
     category: "stats",
@@ -497,17 +494,14 @@ const FACTS: readonly FactSpec[] = [
   {
     category: "stats",
     fact: "oil cost",
-    status: "upstream-only",
-    normalizedField: null,
+    status: "normalized",
+    normalizedField: "limitBreakStages[].oilCost",
     source: "MrLar lb_data[].oil {start,end}",
     shape: "structured",
-    optimizerSafe: false,
+    optimizerSafe: true,
     priority: "high",
-    note: "SORTIE COST. Structured, per limit break, and completely unnormalized. Any 'efficiency' notion is impossible without it",
-    present: (s, c) => {
-      const lb = (up(c, "mrlar", s) as Row | undefined)?.["lb_data"];
-      return arr(lb) && obj(lb[0]) && obj((lb[0] as Row)["oil"]);
-    },
+    note: "SORTIE COST, per limit-break stage. Normalized verbatim; never inferred",
+    present: (s) => s.limitBreakStages.some((st) => st.oilCost !== null),
   },
   {
     category: "stats",
@@ -544,23 +538,20 @@ const FACTS: readonly FactSpec[] = [
     shape: "structured",
     optimizerSafe: false,
     priority: "high",
-    note: "!! taken from the LAST limit-break stage, while baseStats is LB0. Mixed stages",
+    note: "basis: max-limit-break, now DECLARED in ship.basis. Per-stage skills live in limitBreakStages[].skillIds",
     present: (s) => s.skillIds.length > 0,
   },
   {
     category: "skills",
-    fact: "skill UNLOCK condition (which LB stage grants it)",
-    status: "upstream-only",
-    normalizedField: null,
+    fact: "skill UNLOCK stage (which LB grants it)",
+    status: "normalized",
+    normalizedField: "limitBreakStages[].skillIds",
     source: "MrLar skills[0..3]",
     shape: "structured",
-    optimizerSafe: false,
+    optimizerSafe: true,
     priority: "high",
-    note: "skills is an array PER LIMIT BREAK. The unlock stage is therefore structural, and we discard it by flattening to the last stage",
-    present: (s, c) => {
-      const sk = (up(c, "mrlar", s) as Row | undefined)?.["skills"];
-      return arr(sk) && sk.length > 1;
-    },
+    note: "the unlock stage is structural and is now preserved. 604 ships gain a skill between base and max",
+    present: (s) => s.limitBreakStages.some((st) => st.skillIds.length > 0),
   },
   {
     category: "skills",
@@ -609,23 +600,20 @@ const FACTS: readonly FactSpec[] = [
     shape: "structured",
     optimizerSafe: false,
     priority: "high",
-    note: "!! LAST limit-break stage. Pairing these with LB0 baseStats overstates a ship",
+    note: "basis: max-limit-break, now DECLARED in ship.basis. Pairing with LB0 baseStats still overstates a ship — read a single stage instead",
     present: (s) => s.equipmentSlots.some((x) => num(x.efficiency)),
   },
   {
     category: "equipment",
     fact: "per-limit-break slot progression",
-    status: "upstream-only",
-    normalizedField: null,
+    status: "normalized",
+    normalizedField: "limitBreakStages[].equipmentSlots",
     source: "MrLar slots[0..3]",
     shape: "structured",
-    optimizerSafe: false,
+    optimizerSafe: true,
     priority: "high",
-    note: "efficiency and mounts GROW with limit break. All stages exist upstream; we keep one",
-    present: (s, c) => {
-      const sl = (up(c, "mrlar", s) as Row | undefined)?.["slots"];
-      return arr(sl) && sl.length > 1;
-    },
+    note: "efficiency and mounts GROW with limit break; every stage carries its own slots",
+    present: (s) => s.limitBreakStages.some((st) => st.equipmentSlots.length > 0),
   },
   {
     category: "equipment",
@@ -667,15 +655,15 @@ const FACTS: readonly FactSpec[] = [
   /* -- limit break / retrofit -------------------------------------------- */
   {
     category: "limit-break / retrofit",
-    fact: "limit break stages (stars, max level, oil)",
-    status: "upstream-only",
-    normalizedField: null,
+    fact: "limit break stages (stars, level gate, level cap, oil)",
+    status: "normalized",
+    normalizedField: "limitBreakStages[]",
     source: "MrLar lb_data[]",
     shape: "structured",
-    optimizerSafe: false,
+    optimizerSafe: true,
     priority: "high",
-    note: "stars, star_max, max_level, min_level, oil — fully structured, entirely unnormalized. ShareCfg ship_data_breakout is an EMPTY STUB, so MrLar is the only source",
-    present: (s, c) => arr((up(c, "mrlar", s) as Row | undefined)?.["lb_data"]),
+    note: "explicit stage identity (stage/code/sourceStageId). levelCap null = source sentinel 0 ('no further cap'), translated once. ShareCfg ship_data_breakout is an EMPTY STUB, so MrLar is the only source",
+    present: (s) => s.limitBreakStages.length > 0,
   },
   {
     category: "limit-break / retrofit",
@@ -686,7 +674,7 @@ const FACTS: readonly FactSpec[] = [
     shape: "mixed",
     optimizerSafe: false,
     priority: "high",
-    note: "The prose is a nice-to-have; the STRUCTURED truth is that slots/skills/stats are already arrays per stage. Diffing them yields the effects without parsing a word",
+    note: "the STRUCTURED effects are now derivable by diffing adjacent limitBreakStages — no prose parsing needed. `upgrade_text` itself stays unnormalized",
     present: (s, c) => arr((up(c, "mrlar", s) as Row | undefined)?.["upgrade_text"]),
   },
   {
@@ -1081,6 +1069,42 @@ export interface ShipAudit {
     readonly absent: number;
     readonly absentHulls: readonly string[];
   }[];
+  readonly limitBreak: LimitBreakCoverage;
+}
+
+/**
+ * Limit-break stage coverage.
+ *
+ * The stages are the point of this whole slice: they are what let a consumer
+ * read a ship at ONE basis instead of accidentally splicing two.
+ */
+export interface LimitBreakCoverage {
+  readonly shipsWithStages: number;
+  /** stage count -> ships. */
+  readonly stageCountDistribution: Readonly<Record<string, number>>;
+  /** Ships whose stage count is not the usual 4. */
+  readonly nonStandardStageCount: readonly { readonly id: string; readonly name: string; readonly stages: number }[];
+  /** Per stage: ships that have it, and how many state a stat block / oil. */
+  readonly byStage: readonly {
+    readonly code: string;
+    readonly ships: number;
+    readonly withStats: number;
+    readonly withOil: number;
+    readonly skillIdsTotal: number;
+    readonly slotsTotal: number;
+  }[];
+  /** Ships whose skills / slots / stats actually CHANGE from base to max. */
+  readonly skillsChangeBaseToMax: number;
+  readonly slotsChangeBaseToMax: number;
+  readonly statsChangeBaseToMax: number;
+  /** Ships whose top-level fields come from two different stages. */
+  readonly mixedBasisShips: number;
+  /** Ships that have a retrofit whose EFFECT is still not normalized. */
+  readonly retrofitStillDeferred: number;
+  readonly armorCoded: number;
+  readonly armorLabelled: number;
+  /** Multi-stage ships whose stats are identical across stages (research/PR). */
+  readonly statsUnchangedResearch: number;
 }
 
 const STAT_KEYS = [
@@ -1098,6 +1122,59 @@ const STAT_KEYS = [
   "armor",
   "range",
 ] as const;
+
+function buildLimitBreakCoverage(ships: readonly Ship[]): LimitBreakCoverage {
+  const dist: Record<string, number> = {};
+  for (const s of ships) {
+    const k = String(s.limitBreakStages.length);
+    dist[k] = (dist[k] ?? 0) + 1;
+  }
+
+  const maxStages = Math.max(...ships.map((s) => s.limitBreakStages.length), 0);
+  const byStage = Array.from({ length: maxStages }, (_, i) => {
+    const at = ships.map((s) => s.limitBreakStages[i]).filter((x) => x !== undefined);
+    return {
+      code: `lb${i}`,
+      ships: at.length,
+      withStats: at.filter((st) => st!.stats !== null).length,
+      withOil: at.filter((st) => st!.oilCost !== null).length,
+      skillIdsTotal: at.reduce((n, st) => n + st!.skillIds.length, 0),
+      slotsTotal: at.reduce((n, st) => n + st!.equipmentSlots.length, 0),
+    };
+  });
+
+  const changed = (s: Ship, pick: (st: Ship["limitBreakStages"][number]) => unknown): boolean => {
+    const st = s.limitBreakStages;
+    if (st.length < 2) return false;
+    return JSON.stringify(pick(st[0]!)) !== JSON.stringify(pick(st[st.length - 1]!));
+  };
+
+  return {
+    shipsWithStages: ships.filter((s) => s.limitBreakStages.length > 0).length,
+    stageCountDistribution: Object.fromEntries(
+      Object.entries(dist).sort((a, b) => Number(a[0]) - Number(b[0])),
+    ),
+    nonStandardStageCount: ships
+      .filter((s) => s.limitBreakStages.length !== 4)
+      .map((s) => ({ id: s.id, name: s.names.en ?? "(unnamed)", stages: s.limitBreakStages.length }))
+      .sort((a, b) => a.id.localeCompare(b.id)),
+    byStage,
+    skillsChangeBaseToMax: ships.filter((s) => changed(s, (st) => st.skillIds)).length,
+    slotsChangeBaseToMax: ships.filter((s) => changed(s, (st) => st.equipmentSlots)).length,
+    statsChangeBaseToMax: ships.filter((s) => changed(s, (st) => st.stats)).length,
+    mixedBasisShips: ships.filter((s) => s.basis.mixed).length,
+    // The retrofit FLAG is normalized; the retrofit EFFECT is not. These ships
+    // are the ones for which that still matters.
+    retrofitStillDeferred: ships.filter((s) => s.retrofit.hasRetrofit).length,
+    armorCoded: ships.filter((s) => s.armor !== null).length,
+    armorLabelled: ships.filter((s) => s.armor?.label != null).length,
+    // Research / PR ships do not gain stats from limit break upstream. Their
+    // stats really are identical across stages — source truth, not a parse bug.
+    statsUnchangedResearch: ships.filter(
+      (s) => s.limitBreakStages.length > 1 && !changed(s, (st) => st.stats),
+    ).length,
+  };
+}
 
 export function auditShips(projectRoot: string): ShipAudit {
   const sources: SourceFile[] = SOURCE_SPECS.map((spec) => {
@@ -1214,6 +1291,7 @@ export function auditShips(projectRoot: string): ShipAudit {
       fernando: ships.filter((s) => corpus.fernando.has(s.id)).length,
       assets: ships.filter((s) => corpus.assets.has(s.id)).length,
     },
+    limitBreak: buildLimitBreakCoverage(ships),
     statPresence: STAT_KEYS.map((stat) => {
       const missingShips = ships.filter(
         (s) => !num((s.baseStats as Row | null)?.[stat] ?? null),
@@ -1264,23 +1342,89 @@ export function formatShipAudit(audit: ShipAudit): string {
   }
   line();
 
-  line("!! LIMIT-BREAK MIXING — the single most load-bearing finding");
-  line("   The normalized ship record takes its fields from DIFFERENT limit-break");
-  line("   stages of the same upstream ship:");
+  const lb = audit.limitBreak;
+
+  line("LIMIT-BREAK STAGES — NORMALIZED");
+  line("  `ship.limitBreakStages[]` carries, per stage: stats, equipmentSlots,");
+  line("  skillIds, oilCost, stars, minLevel, levelCap, and an explicit identity");
+  line("  (`stage`, `code`, `sourceStageId`). Stage identity is never positional.");
+  line();
+  line(`  ships with stages              ${lb.shipsWithStages} / ${audit.totalShips}`);
+  line("  stage count distribution");
+  for (const [count, n] of Object.entries(lb.stageCountDistribution)) {
+    line(`    ${count} stage(s)                   ${String(n).padStart(4)}`);
+  }
+  if (lb.nonStandardStageCount.length > 0) {
+    line(`  NON-STANDARD stage counts      ${lb.nonStandardStageCount.length}`);
+    for (const s of lb.nonStandardStageCount) {
+      line(`    [${s.id}] ${s.name} — ${s.stages} stage(s)`);
+    }
+    line("    (source truth, preserved: these cannot limit break at all)");
+  }
+  line();
+  line("  per-stage coverage");
+  line("    stage   ships   stats    oil   skillIds   slots");
+  for (const s of lb.byStage) {
+    line(
+      `    ${s.code.padEnd(6)} ${String(s.ships).padStart(5)}  ${String(s.withStats).padStart(6)} ${String(s.withOil).padStart(6)}  ${String(s.skillIdsTotal).padStart(8)} ${String(s.slotsTotal).padStart(7)}`,
+    );
+  }
+  line();
+  line("  what actually CHANGES from base to max limit break");
+  line(`    stats change                 ${lb.statsChangeBaseToMax}`);
+  line(`    equipment slots change       ${lb.slotsChangeBaseToMax}`);
+  line(`    skills change                ${lb.skillsChangeBaseToMax}`);
+  line("  This is why the old mixed basis was unsafe, and it is not a corner case:");
+  line("  EVERY multi-stage ship's slots change, and most ships' stats do too.");
+  if (lb.statsUnchangedResearch > 0) {
+    line(
+      `  ${lb.statsUnchangedResearch} ships have IDENTICAL stats across stages — all of them research/PR`,
+    );
+    line("  ships, whose stats do not scale with limit break upstream. Source truth,");
+    line("  preserved, not a bug.");
+  }
+  line();
+
+  line("!! TOP-LEVEL FIELDS STILL HAVE A MIXED BASIS — now DECLARED, not hidden");
   line(`     baseStats      <- ${audit.limitBreakMixing.statsFromStage}`);
   line(`     equipmentSlots <- ${audit.limitBreakMixing.slotsFromStage}`);
   line(`     skillIds       <- ${audit.limitBreakMixing.skillsFromStage}`);
-  line(`   ships with >1 upstream stage to choose from: ${audit.limitBreakMixing.affectedShips}`);
-  line("   A consumer that reads baseStats together with equipmentSlots is pairing");
-  line("   an UNLIMIT-BROKEN stat block with a FULLY LIMIT-BROKEN slot layout. That");
-  line("   is not a rounding error: slot efficiency and mounts both grow with limit");
-  line("   break. Nothing in the record says the stages differ, which is exactly why");
-  line("   it is dangerous. FIX THIS BEFORE ANY OPTIMIZER READS THESE FIELDS.");
+  line(`   ships whose top-level fields mix two stages: ${lb.mixedBasisShips}`);
+  line("   They are PRESERVED so no existing consumer breaks, and every ship now");
+  line("   carries `ship.basis` saying exactly which stage each one came from,");
+  line("   with `basis.mixed` true when they disagree. Reading baseStats together");
+  line("   with equipmentSlots still pairs an un-limit-broken stat block with a");
+  line("   fully limit-broken slot layout — but it can no longer happen silently.");
+  line("   THE HONEST READ IS `limitBreakStages`, or `shipAtStage()` in");
+  line("   src/normalization/ship-stats.ts, which reads one stage coherently.");
   line();
 
-  line("!! THE STAT BLOCK IS SPARSE BY HULL, and the schema does not say so");
+  line("Armor");
+  line(`  ships with an armor CODE       ${lb.armorCoded} / ${audit.totalShips}`);
+  line(`  ships with an armor LABEL      ${lb.armorLabelled}  <- deliberately zero`);
+  line("  No local source names the armor classes. Fernando independently encodes");
+  line("  the same three-way split (offset by one, correlating 1:1 across every");
+  line("  matched ship), which corroborates that armor is a three-class CATEGORY");
+  line("  and NOT a magnitude — but it still does not name it. The label mapping is");
+  line("  DEFERRED rather than guessed. `baseStats.armor` sits beside `hp` and `fp`");
+  line("  but must never be scaled, summed or buffed.");
+  line();
+
+  line("!! RETROFIT EFFECTS ARE STILL NOT NORMALIZED");
+  line(`   ships with a retrofit         ${lb.retrofitStillDeferred}`);
+  line("   `retrofit.hasRetrofit` and the level/LB gate are normalized. The EFFECT");
+  line("   is not: MrLar `retro` carries flat stat bonuses, slot efficiency deltas,");
+  line("   a skill REPLACEMENT and a node DAG, and none of it is modelled. A");
+  line("   retrofitted ship's real skill list therefore still differs from");
+  line("   `skillIds`, and is not derivable. THIS IS THE NEXT SLICE.");
+  line();
+
+  line("STAT BLOCK IS SPARSE BY HULL — now documented, with a safe accessor");
   line("   A stat a hull does not have is an ABSENT KEY, not a null and not a 0.");
-  line("   `baseStats.fp + buff` on a carrier yields NaN — silently.");
+  line("   Zero would be a LIE: it is not 'zero firepower', it is 'firepower does");
+  line("   not apply to this hull'. Raw access still bites — `stats.fp + buff` on a");
+  line("   carrier is NaN, silently — so read stats through `getShipStat()` in");
+  line("   src/normalization/ship-stats.ts, which returns null and never NaN.");
   line();
   line("   stat    present  absent  hulls that lack it");
   for (const s of audit.statPresence) {

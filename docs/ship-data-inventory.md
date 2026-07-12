@@ -13,30 +13,52 @@ Local files only — no network, and it never reads `.local/` or any account dat
 
 ## Executive summary
 
-**57 ship facts audited: 31 normalized, 17 upstream-only, 9 missing from every
+**57 ship facts audited: 36 normalized, 12 upstream-only, 9 missing from every
 local source.**
 
-The headline is not a coverage number. It is that **two normalized fields are
-already unsafe to use**, and nothing in the record says so:
+**Limit-break stages are now normalized.** Every ship carries
+`limitBreakStages[]` — each stage with its own stats, equipment slots, skill ids,
+oil cost, star count, level gate and level cap, plus an explicit identity that is
+never positional. This closes the correctness hazard the previous audit found.
 
-1. **The record mixes limit-break stages.** `baseStats` is read from MrLar
-   `stats[0]` (limit break **0**), while `equipmentSlots` and `skillIds` are read
-   from `[last]` (limit break **3**). 874 ships have more than one stage upstream,
-   so this is the normal case, not an edge case. A consumer that reads
-   `baseStats` alongside `equipmentSlots` is pairing an **un-limit-broken stat
-   block** with a **fully limit-broken slot layout**. Slot efficiency and mounts
-   both grow with limit break, so the error is systematic and it flatters ships.
-2. **The stat block is sparse by hull, and the schema does not say so.** A stat a
-   hull does not have is an **absent key** — not `null`, not `0`. Carriers have no
-   `fp` (126 ships); only 141 ships have `avi`; `range` is absent on **all 877**.
-   `baseStats.fp + buff` on a carrier yields `NaN`, silently.
+### Why the mixed basis was unsafe
 
-Both must be fixed before any advisor reads these fields. Everything else in this
-document is ordinary coverage work by comparison.
+The three top-level fields were read from **different limit-break stages of the
+same ship**, and nothing said so:
 
-The good news: the upstream data is *rich*. MrLar carries oil cost, per-stage
-stats/slots/skills, growth coefficients and a structured retrofit node graph —
-all of it dropped on the floor today, none of it requiring a new source.
+| Field | Read from | |
+| --- | --- | --- |
+| `baseStats` | MrLar `stats[0]` | limit break **0** |
+| `equipmentSlots` | MrLar `slots[last]` | limit break **3** |
+| `skillIds` | MrLar `skills[last]` | limit break **3** |
+
+Reading `baseStats` alongside `equipmentSlots` pairs an **un-limit-broken stat
+block** with a **fully limit-broken slot layout**. That is not a rounding error,
+and it is not an edge case. Measured across the corpus:
+
+- **874 / 874** multi-stage ships have equipment slots that change with limit break,
+- **841** have stats that change,
+- **604** *gain a skill*.
+
+Laffey is the whole problem in one row: at LB0 she is `hp 319` with slot-1
+efficiency `1.2`; at LB3 she is `hp 786` with `1.4`. Pairing the two overstates
+her systematically — and it flatters, so it would never look wrong.
+
+### What changed
+
+- **`limitBreakStages[]`** — the honest way to read a ship. One stage, one
+  coherent set of numbers.
+- **`ship.basis`** — the legacy fields are **preserved** (nothing breaks), but each
+  now declares which stage it came from, and `basis.mixed` is `true` for the 874
+  ships where they disagree. The bug can no longer happen *silently*.
+- **`getShipStat()` / `shipAtStage()`** in `src/normalization/ship-stats.ts` —
+  safe accessors that return `null`, never `NaN`.
+- **Oil cost** — normalized per stage, 877/877.
+- **Armor** — now explicit as `{ code, label }`. The **label is `null` and
+  deferred**: no local source names the classes, and naming them would be game
+  knowledge, not data.
+
+**Retrofit effects remain NOT normalized.** That is the next slice.
 
 ## Sources inspected
 
@@ -63,46 +85,121 @@ This is the same pattern as `buffCfg` / `skillCfg` in the skill audit: the
 authoritative game tables live in `EN/GameCfg/`, which is excluded from the
 checkout. `GameCfg/` is **absent** in this working copy.
 
-## Already normalized (31 facts)
-
-Fully structured, populated, and safe to use:
+## Already normalized (36 facts)
 
 | Category | Facts |
 | --- | --- |
 | identity | canonical id, names (en/cn/jp/code), rarity, hull type, faction, class name, variant flags (`isMeta` / `isCollab` / `isResearch` / `isMuSeries`) |
 | formation | `formationSide` (main 288 / vanguard 541 / submarine 48) |
-| stats | base stat block, armor, luck, speed |
-| skills | `skillIds`, skill names/params, inferred stat-buff effects |
-| equipment | slot count, allowed types, efficiency/mounts/preload, default equipment, `uniqueAugmentId` |
+| **limit break** | **`limitBreakStages[]`: per-stage stats, slots, skills, oil, stars, level gate, level cap** |
+| stats | base stat block, **armor `{code,label}`**, luck, speed |
+| skills | `skillIds`, **per-stage skill unlock**, skill names/params, inferred stat-buff effects |
+| equipment | slot count, allowed types, efficiency/mounts/preload, **per-stage slot progression**, default equipment, `uniqueAugmentId` |
 | fleet tech | tech points, **tech stat bonuses** (stat + value + affected hulls) |
 | assets | icon ref, skin ids, painting/thumbnail URL refs |
 | metadata | release date, servers (EN/JP/CN), **per-field provenance** |
 
-Two of these are normalized but **flagged UNSAFE** (see the executive summary):
-`baseStats` / `armor` (stage mixing, and `armor` is a bare `0/1/2` integer with
-**no code mapping** — almost certainly light/medium/heavy, but nothing local
-*says* so, so it must be sourced rather than assumed), and
-`equipmentSlots.efficiency` (stage mixing).
+### The limit-break stage shape
 
-`range` is in the schema and **null on all 877 ships**. It is schema-present and
-data-absent — the report counts it as 0.
+```jsonc
+{
+  "stage": 0,                    // limit breaks PERFORMED. 0 = base
+  "code": "lb0",                 // stable; identity is never positional
+  "sourceStageId": 101171,       // MrLar lb_data[].id — unique within the ship
+  "isBase": true, "isMax": false,
+  "stars": 2, "starMax": 5,
+  "minLevel": 0,                 // level required to perform this break
+  "levelCap": 70,                // NULL at max: the source's 0 is a sentinel
+  "oilCost": { "start": 1, "end": 3 },
+  "stats": { "hp": 319, "fp": 19, ... },   // sparse by hull
+  "skillIds": [10410],
+  "equipmentSlots": [ { "slotIndex": 1, "efficiency": 1.2, ... } ]
+}
+```
 
-## Upstream but NOT normalized (17 facts)
+**Stage counts (source truth, preserved):** 874 ships have 4 stages; **3 have 1** —
+the training Bulins (`Universal Bulin`, `Prototype Bulin MKII`,
+`Specialized Bulin Custom MKIII`), which cannot limit break at all. For them base
+*is* max, so `basis.mixed` is `false`.
+
+**`levelCap`** is `null` at the final stage. MrLar writes a literal `0` there for
+"no further cap", and a ship capped at level zero is not a thing — storing the raw
+`0` would read as "cannot be levelled". The sentinel is translated once, in
+normalization, and never propagated.
+
+### Top-level fields: preserved, and now self-describing
+
+The three legacy fields are **unchanged** — no consumer breaks — but each now
+declares its basis:
+
+```jsonc
+"basis": {
+  "baseStats":      "limit-break-0",
+  "equipmentSlots": "max-limit-break",
+  "skillIds":       "max-limit-break",
+  "mixed": true            // computed: true for the 874 multi-stage ships
+}
+```
+
+`basis.mixed` is **computed, not declared**. Validation asserts the legacy fields
+remain an exact *view* of the stages they claim — if they ever drift, `basis`
+becomes a lie, which is worse than having no basis at all.
+
+**Prefer `limitBreakStages`.** The top-level fields still mix stages; they are a
+legacy convenience, and pairing `baseStats` with `equipmentSlots` still overstates
+a ship. It simply cannot happen silently any more.
+
+### How to read sparse stats
+
+A stat a hull does not have is an **absent key** — not `0`, not `null`. Zero would
+be a lie: it is not "zero firepower", it is "firepower does not apply to this
+hull". Carriers have no `fp` (126 ships); only 141 ships have `avi`; `range` is
+absent on **all 877**.
+
+Raw property access still bites — `stats.fp + buff` on a carrier is `NaN`,
+silently. Read stats through `src/normalization/ship-stats.ts`:
+
+```ts
+getShipStat(ship, "fp", "max")   // number | null — never NaN
+shipAtStage(ship, "base")        // stats + slots + skills from ONE stage
+```
+
+`null` means *not applicable / not stated*. It is never coerced to a number.
+
+### Armor: a code, label deferred
+
+`armor: { code: 0|1|2, label: null }`.
+
+No local source names the classes. Fernando independently encodes the same
+three-way split — offset by one (`1/2/3`), correlating **1:1 across every matched
+ship** (419/214/117, no cross-contamination) — which corroborates that armor is a
+three-class **category** and not a magnitude, but still does not name it. Calling
+these "light / medium / heavy" would be game knowledge, not data, so the label
+mapping is **deferred**, and validation *fails* if a label ever appears.
+
+`baseStats.armor` sits beside `hp` and `fp` for source fidelity, but it is **not a
+magnitude**: never scale it, sum it, or buff it.
+
+### Research/PR ships
+
+33 multi-stage ships have **identical stats across all stages**. Every one is a
+research/PR ship — their stats do not scale with limit break upstream. Source
+truth, preserved, not a parse bug.
+
+`range` is in the schema and **null on all 877 ships** — schema-present and
+data-absent.
+
+## Upstream but NOT normalized (12 facts)
 
 Everything below already exists in a local file. None of it needs a new source.
 
 | Fact | Coverage | Source | Shape | Priority |
 | --- | ---: | --- | --- | --- |
-| **oil cost** | 877 (100%) | MrLar `lb_data[].oil {start,end}` | structured | **high** |
-| **limit-break stages** (stars, max_level, min_level, oil) | 877 (100%) | MrLar `lb_data[]` | structured | **high** |
-| **stat growth / scaling coefficients** | 877 (100%) | MrLar `stats[].scaling`, Fernando `growth` | structured | **high** |
-| **per-LB stat blocks** (LB0..LB3) | 874 (99.7%) | MrLar `stats[0..3]` | structured | **high** |
-| **per-LB slot progression** | 874 (99.7%) | MrLar `slots[0..3]` | structured | **high** |
-| **skill unlock stage** | 874 (99.7%) | MrLar `skills[0..3]` | structured | **high** |
-| **limit-break effects** | 874 (99.7%) | `upgrade_text` (prose) + the arrays above (structured) | mixed | **high** |
-| **level 100 / 120 stat block** | 752 (85.7%) | Lycoris `stats.level100/level120` | structured | **high** |
 | **retrofit node graph** | 107 (12.2%) | MrLar `retro.nodes[]`, ShareCfg `ship_data_trans` | structured | **high** |
 | **retrofit stat / slot / skill changes** | 107 (12.2%) | MrLar `retro.stats.flat`, `.slots[].efficiency`, `.skills[]` | structured | **high** |
+| **stat growth / scaling coefficients** | 877 (100%) | MrLar `stats[].scaling`, Fernando `growth` | structured | **high** |
+| **level 100 / 120 stat block** | 752 (85.7%) | Lycoris `stats.level100/level120` | structured | **high** |
+| limit-break effects (`upgrade_text` prose) | 874 (99.7%) | MrLar `upgrade_text` | **prose** | medium |
 | class tags (`big seven`) | 827 (94.3%) | MrLar `tags[]` | structured | medium |
 | enhance / strengthen values | 827 (94.3%) | MrLar `stats[].strengthen`, ShareCfg | structured | medium |
 | acquisition source | 752 (85.7%) | Lycoris `obtainedFrom` | **prose** | medium |
@@ -111,18 +208,15 @@ Everything below already exists in a local file. None of it needs a new source.
 | voice actor | 752 (85.7%) | Lycoris `misc.voice` | prose | low |
 | wiki url | 752 (85.7%) | Lycoris `wikiUrl` | prose | low |
 
-Three things worth calling out:
+Two things worth calling out:
 
-- **Skill unlock is structural, and we throw it away.** MrLar `skills` is an
-  array *per limit break* — `[[10410], [10410,29051], [10410,29051], [10410,29052]]`.
-  The unlock stage is right there. Normalization flattens to the last stage, so
-  "which skills does this ship have at LB1?" is currently unanswerable.
-- **Retrofit changes the skill list, and we do not model it.** `retro.skills` is
-  `[{replace: null, with: 11210}]` — a retrofitted Laffey gains a skill that is
-  **not in `skillIds`**. We store only `hasRetrofit`.
-- **Limit-break effects need no prose parsing.** `upgrade_text` is prose, but
-  `stats` / `slots` / `skills` are already arrays per stage. **Diffing adjacent
-  stages yields the effects structurally**, without reading a word.
+- **Retrofit changes the skill list, and we still do not model it.** `retro.skills`
+  is `[{replace: null, with: 11210}]` — a retrofitted Laffey gains a skill that is
+  **not in `skillIds`**, at any stage. We store only `hasRetrofit` and the level/LB
+  gate. **107 ships.** This is the next slice.
+- **Limit-break *effects* no longer need prose parsing.** `upgrade_text` is prose,
+  but the per-stage arrays are now normalized — **diffing adjacent
+  `limitBreakStages` yields the effects structurally**, without reading a word.
 
 ## Missing from every local source (9 facts)
 
@@ -172,24 +266,23 @@ Run `npm run ships:audit` for the per-fact breakdown behind each row.
 
 ## Optimizer relevance ranking
 
-**High — an advisor is not credible without these**
+**Done in this slice** — limit-break stages, per-stage stats/slots/skills, oil
+cost, explicit basis metadata, safe stat accessors, armor as an explicit code.
 
-1. **Fix limit-break mixing.** Not a gap; a correctness bug. Everything below
-   inherits it.
-2. **Stat basis at a comparable level.** Either normalize `level100`/`level120`
-   (Lycoris, 85.7%) or the growth coefficients (MrLar, 100%). Comparing ships at
-   level 1 is comparing nothing.
-3. **Oil cost.** Any notion of *efficiency* is impossible without sortie cost.
-4. **Armor code mapping.** A bare `0/1/2` cannot be reasoned about.
-5. **Retrofit effects.** 107 ships; a retrofit changes stats, slots *and skills*.
-6. **Limit-break stages + slot progression.** The efficiency numbers an optimizer
-   multiplies by.
-7. **Skill unlock stage.** "Does this ship have that buff yet?" is unanswerable.
-8. **Variant link.** Required to reason about a ship and its alternate forms as
-   one account entity.
-9. Already usable: **fleet-tech stat bonuses** (structured, account-wide),
-   faction / class / hull / formationSide (needed by the deferred skill-target
-   families in `docs/skill-data-audit.md`).
+**High — an advisor is still not credible without these**
+
+1. **Retrofit effects.** 107 ships. A retrofit changes stats, slots *and skills* —
+   and a retrofitted ship's real skill list is not derivable today. **Next slice.**
+2. **Stat basis at a comparable level.** Stages give us LB0..LB3, but a ship is
+   fought at level 100/120, not level 1. Either normalize Lycoris's precomputed
+   `level100`/`level120` (85.7%) or the growth coefficients (MrLar, 100%).
+3. **Variant link.** Required to reason about a ship and its alternate forms as
+   one account entity. The edge still does not exist.
+4. **Armor label mapping.** The code is explicit now; it still cannot be *reasoned*
+   about until a source names the classes.
+5. Already usable: **oil cost**, **per-stage slot efficiency**, **fleet-tech stat
+   bonuses**, faction / class / hull / formationSide (needed by the deferred
+   skill-target families in `docs/skill-data-audit.md`).
 
 **Medium** — acquisition source, class tags, enhance values, build time,
 server availability.
@@ -199,43 +292,48 @@ history.
 
 ## Recommended next normalization slices
 
-Three, small, in order. **None is implemented by this task.**
+**None is implemented by this task.**
 
-1. **Resolve the limit-break basis, then normalize the stat block.**
-   Make the stage *explicit* — either per-LB blocks or one declared stage
-   everywhere. Add `oil` (MrLar `lb_data[].oil`) and give `armor` a code mapping.
-   Also make hull-sparse stats explicit rather than absent keys. This is a
-   correctness fix first and a coverage win second.
-
-2. **Normalize the limit-break table** (MrLar `lb_data[]`).
-   `stars` / `star_max` / `max_level` / `min_level` / `oil`, per stage. Fully
-   structured, **single-source** (ShareCfg's table is an empty stub), so there is
-   no conflict to reconcile. Unlocks both max-level projection and sortie cost.
-
-3. **Normalize the retrofit effect** (MrLar `retro`).
+1. **Normalize the retrofit effect** (MrLar `retro`) — *the next slice*.
    Flat stat bonuses, slot efficiency deltas, skill **replacement**, and the node
-   DAG. 107 ships have a retrofit and we store only a boolean — so a retrofitted
-   ship's real skill list is not currently derivable at all.
+   DAG. 107 ships have a retrofit and we store only a boolean and a level gate, so
+   a retrofitted ship's real skill list is not currently derivable at all. It is
+   also the last structured MrLar ship fact left on the floor.
+
+2. **Normalize the max-level stat basis.**
+   The stages compare ships at LB0..LB3; an advisor compares them at level 120.
+   Lycoris's precomputed `level100`/`level120` is the honest path (85.7% coverage,
+   community-derived — both facts must be recorded, not hidden).
+
+3. **Normalize the variant link** (ShareCfg `ship_data_group`, 851 rows).
+   We know a ship *is* a retrofit/META/μ variant; we still do not store *which ship
+   it is a variant of*.
 
 **Deliberately not next: stat growth projection.** The coefficients exist
 (`stats[].scaling`), but the *level formula that consumes them is in no local
 source*. It must be sourced and recorded as an explicit decision — never
-reverse-engineered by curve-fitting, which would be inventing a game rule. Until
-then, Lycoris's precomputed `level100`/`level120` is the honest path, with its
-85.7% coverage stated rather than hidden.
+reverse-engineered by curve-fitting, which would be inventing a game rule.
 
 ## Limitations
 
 - **Coverage percentages are per-ship presence, not correctness.** A fact at 100%
   means every ship has *a value*, not that the value is right.
 - **`optimizerSafe: false` is not "the data is wrong."** It means: do not feed
-  this to an advisor as-is. Stage mixing, an unmapped code, prose, or partial
-  coverage all earn the flag.
+  this to an advisor as-is. An unmapped code, prose, or partial coverage all earn
+  the flag.
+- **The stages fix the BASIS, not the LEVEL.** `limitBreakStages` compares ships
+  at LB0..LB3; it says nothing about level 100/120. A ship read at max limit break
+  is still a level-1 ship with max slots.
+- **The top-level fields still mix stages.** They are preserved for compatibility
+  and are now self-describing, but `basis.mixed` is `true` for 874 ships. Prefer
+  `limitBreakStages` / `shipAtStage()`.
+- **Retrofit effects are still not normalized.** `retrofit.hasRetrofit` is a flag,
+  not an effect.
 - **Lycoris and Fernando are community/wiki-derived** and cover ~85% of the
   roster. MrLar is the only source at 100%. Anything sourced from the former two
   inherits both a provenance downgrade and a coverage hole, and normalization
   must record which.
 - **Prose is not data.** `obtainedFrom` ("Light ship Construction", "Medal Shop")
   is a label, not a rule. It is fine for display and not fine for logic.
-- This audit **reads local files only**, writes nothing, and does not modify
-  normalization. It never opens `.local/` or any account file.
+- The **audit** reads local files only, writes nothing, and never opens `.local/`
+  or any account file.

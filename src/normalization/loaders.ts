@@ -30,6 +30,8 @@ export interface MrLarShip {
   skills: unknown;
   slots: unknown;
   stats: unknown;
+  /** Per-limit-break-stage metadata: stars, level gate, level cap, oil cost. */
+  lb_data?: unknown;
   date: number;
   fleet_tech?: unknown;
   retro?: unknown;

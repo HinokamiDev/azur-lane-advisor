@@ -123,6 +123,85 @@ export function validate(projectRoot: string): ValidateResult {
         }
       }
     }
+
+    /* -- limit-break stages -------------------------------------------------
+     *
+     * The stages are what make a ship readable at ONE basis. If they are wrong,
+     * every future consumer is wrong in a way that looks like a plausible number,
+     * so they are validated rather than trusted.
+     */
+    const stages = ship.limitBreakStages;
+    if (stages.length === 0) {
+      errors.push(`ship ${ship.id} has no limit-break stages`);
+    } else {
+      // Stage identity is explicit, ordered, and never positional.
+      const seenStage = new Set<number>();
+      const seenSourceId = new Set<number>();
+      stages.forEach((st, i) => {
+        if (st.stage !== i) {
+          errors.push(`ship ${ship.id} stage[${i}] has out-of-order stage number ${st.stage}`);
+        }
+        if (st.code !== `lb${st.stage}`) {
+          errors.push(`ship ${ship.id} stage ${st.stage} has mismatched code ${st.code}`);
+        }
+        if (seenStage.has(st.stage)) {
+          errors.push(`ship ${ship.id} has duplicate stage number ${st.stage}`);
+        }
+        if (seenSourceId.has(st.sourceStageId)) {
+          errors.push(`ship ${ship.id} has duplicate source stage id ${st.sourceStageId}`);
+        }
+        seenStage.add(st.stage);
+        seenSourceId.add(st.sourceStageId);
+        if (st.isBase !== (i === 0)) {
+          errors.push(`ship ${ship.id} stage ${st.stage} has wrong isBase`);
+        }
+        if (st.isMax !== (i === stages.length - 1)) {
+          errors.push(`ship ${ship.id} stage ${st.stage} has wrong isMax`);
+        }
+        // A level cap of zero is the source's sentinel for "no further cap" and
+        // must never survive into the normalized record as a real cap.
+        if (st.levelCap !== null && st.levelCap <= 0) {
+          errors.push(`ship ${ship.id} stage ${st.stage} has non-positive levelCap ${st.levelCap}`);
+        }
+      });
+
+      const base = stages[0]!;
+      const max = stages[stages.length - 1]!;
+
+      // The top-level fields are a VIEW onto the stages. If they ever drift, the
+      // basis metadata becomes a lie, which is worse than having no basis at all.
+      if (JSON.stringify(ship.baseStats) !== JSON.stringify(base.stats)) {
+        errors.push(`ship ${ship.id} baseStats does not match its declared basis (limit-break-0)`);
+      }
+      if (JSON.stringify(ship.equipmentSlots) !== JSON.stringify(max.equipmentSlots)) {
+        errors.push(
+          `ship ${ship.id} equipmentSlots does not match its declared basis (max-limit-break)`,
+        );
+      }
+      if (JSON.stringify(ship.skillIds) !== JSON.stringify(max.skillIds)) {
+        errors.push(`ship ${ship.id} skillIds does not match its declared basis (max-limit-break)`);
+      }
+      if (ship.basis.mixed !== (stages.length > 1)) {
+        errors.push(`ship ${ship.id} basis.mixed disagrees with its stage count`);
+      }
+
+      // Sparse stats are legal; a NaN-producing one is not.
+      for (const st of stages) {
+        if (st.stats === null) continue;
+        for (const [stat, value] of Object.entries(st.stats)) {
+          if (value !== null && !Number.isFinite(value)) {
+            errors.push(`ship ${ship.id} stage ${st.stage} stat ${stat} is not finite`);
+          }
+        }
+      }
+    }
+
+    // Armor is a CODE, never a label we invented.
+    if (ship.armor !== null && ship.armor.label !== null) {
+      errors.push(
+        `ship ${ship.id} armor carries a label (${ship.armor.label}); no local source names armor classes`,
+      );
+    }
   }
 
   // Indexes point to existing entities

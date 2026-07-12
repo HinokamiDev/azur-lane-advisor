@@ -89,17 +89,6 @@ function shipClassification(ship: MrLarShip): Ship["classification"] {
   };
 }
 
-function firstStatBlock(ship: MrLarShip): Ship["baseStats"] {
-  if (!Array.isArray(ship.stats) || ship.stats.length === 0) return null;
-  const first = ship.stats[0];
-  if (!isRecord(first)) return null;
-  const out: Record<string, number | null> = {};
-  for (const [k, v] of Object.entries(first)) {
-    if (typeof v === "number") out[k] = v;
-    else if (v === null) out[k] = null;
-  }
-  return out;
-}
 
 /**
  * The fleet side a hull deploys on, from the game's OWN `team_type`.
@@ -128,15 +117,26 @@ function formationSideFor(
   return parsed.success && parsed.data !== "unsupported" ? parsed.data : "unsupported";
 }
 
-function parseSlots(ship: MrLarShip): Ship["equipmentSlots"] {
-  if (!Array.isArray(ship.slots) || ship.slots.length === 0) return [];
-  // MrLar slots is per-limit-break; take the highest-tier snapshot.
-  const highest = ship.slots[ship.slots.length - 1];
-  if (!Array.isArray(highest)) return [];
-  return highest
-    .map((raw, i) => {
-      if (!isRecord(raw)) return null;
-      const s = raw as Record<string, unknown>;
+/** Turn one MrLar stat record into a normalized, SPARSE stat block. */
+function statBlockOf(raw: unknown): Ship["baseStats"] {
+  if (!isRecord(raw)) return null;
+  const out: Record<string, number | null> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    // `scaling` and `strengthen` are nested objects, not stats. They are a
+    // separate (still unnormalized) fact and must not leak into a stat block.
+    if (typeof v === "number") out[k] = v;
+    else if (v === null) out[k] = null;
+  }
+  return out;
+}
+
+/** Turn ONE stage's slot array into normalized slots. */
+function parseSlotArray(raw: unknown): Ship["equipmentSlots"] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((entry, i) => {
+      if (!isRecord(entry)) return null;
+      const s = entry as Record<string, unknown>;
       const types = Array.isArray(s["types"])
         ? (s["types"].filter((n) => typeof n === "number") as number[])
         : [];
@@ -158,11 +158,101 @@ function parseSlots(ship: MrLarShip): Ship["equipmentSlots"] {
     .filter((s): s is Ship["equipmentSlots"][number] => s !== null);
 }
 
-function finalSkillIds(ship: MrLarShip): number[] {
-  if (!Array.isArray(ship.skills) || ship.skills.length === 0) return [];
-  const highest = ship.skills[ship.skills.length - 1];
-  if (!Array.isArray(highest)) return [];
-  return highest.filter((n): n is number => typeof n === "number");
+/** Turn ONE stage's skill array into skill ids. */
+function parseSkillArray(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((n): n is number => typeof n === "number");
+}
+
+const STAGE_CODES = ["lb0", "lb1", "lb2", "lb3"] as const;
+
+/**
+ * Build the explicit limit-break stages.
+ *
+ * MrLar states four parallel arrays — `lb_data`, `stats`, `slots`, `skills` —
+ * and they are index-aligned for every one of the 877 ships (874 with four
+ * stages, and the three training Bulins with one, which cannot limit break).
+ * That alignment is ASSERTED here rather than assumed: a ship whose arrays
+ * disagree produces a warning and the stages we can actually vouch for, instead
+ * of a stage silently stitched together from mismatched sources.
+ */
+function parseLimitBreakStages(
+  ship: MrLarShip,
+  warn: (message: string) => void,
+): Ship["limitBreakStages"] {
+  const lbData = Array.isArray(ship.lb_data) ? ship.lb_data : [];
+  const stats = Array.isArray(ship.stats) ? ship.stats : [];
+  const slots = Array.isArray(ship.slots) ? ship.slots : [];
+  const skills = Array.isArray(ship.skills) ? ship.skills : [];
+
+  if (lbData.length === 0) {
+    warn("limit-break: source carries no lb_data; no stages normalized");
+    return [];
+  }
+
+  const lengths = [lbData.length, stats.length, slots.length, skills.length];
+  if (new Set(lengths).size !== 1) {
+    warn(
+      `limit-break: source stage arrays disagree (lb_data=${lbData.length} stats=${stats.length} slots=${slots.length} skills=${skills.length}); stages built only for the shared prefix`,
+    );
+  }
+  const count = Math.min(...lengths);
+
+  const out: Ship["limitBreakStages"] = [];
+  for (let i = 0; i < count; i += 1) {
+    const lb = lbData[i];
+    if (!isRecord(lb)) continue;
+    const id = typeof lb["id"] === "number" ? lb["id"] : null;
+    if (id === null) {
+      warn(`limit-break: stage ${i} has no source id; skipped`);
+      continue;
+    }
+
+    const oilRaw = lb["oil"];
+    const oilCost =
+      isRecord(oilRaw) &&
+      typeof oilRaw["start"] === "number" &&
+      typeof oilRaw["end"] === "number"
+        ? { start: oilRaw["start"], end: oilRaw["end"] }
+        : null;
+
+    // The source writes a literal 0 for "no further cap" on the final stage. A
+    // ship capped at level zero is not a thing; storing the raw 0 would read as
+    // "cannot be levelled". Translate the sentinel once, here.
+    const rawCap = typeof lb["max_level"] === "number" ? lb["max_level"] : 0;
+    const levelCap = rawCap > 0 ? rawCap : null;
+
+    out.push({
+      stage: i,
+      code: STAGE_CODES[i] ?? `lb${i}`,
+      sourceStageId: id,
+      isBase: i === 0,
+      isMax: i === count - 1,
+      stars: typeof lb["stars"] === "number" ? lb["stars"] : 0,
+      starMax: typeof lb["star_max"] === "number" ? lb["star_max"] : 0,
+      minLevel: typeof lb["min_level"] === "number" ? lb["min_level"] : 0,
+      levelCap,
+      oilCost,
+      stats: statBlockOf(stats[i]),
+      skillIds: parseSkillArray(skills[i]),
+      equipmentSlots: parseSlotArray(slots[i]),
+    });
+  }
+  return out;
+}
+
+/**
+ * Armor: the code, preserved. The LABEL is deliberately null.
+ *
+ * No local source names the classes. Fernando independently encodes the same
+ * three-way split (offset by one, correlating 1:1 across every matched ship),
+ * which corroborates that armor is a CATEGORY and not a magnitude — but it still
+ * does not name it. Naming these would be game knowledge, not data.
+ */
+function parseArmor(stages: Ship["limitBreakStages"]): Ship["armor"] {
+  const base = stages[0]?.stats;
+  const code = base != null && typeof base["armor"] === "number" ? base["armor"] : null;
+  return code === null ? null : { code, label: null };
 }
 
 function parseFleetTech(ship: MrLarShip): Ship["fleetTech"] {
@@ -379,18 +469,29 @@ export function normalizeShips(sources: LoadedSources): {
       "classification",
       prov("mrlar-azur-lane-data", MRLAR_SHIPS_PATH, mrlarId, mrlar.commit),
     );
-    add(
-      "skillIds",
-      prov("mrlar-azur-lane-data", MRLAR_SHIPS_PATH, mrlarId, mrlar.commit),
-    );
-    add(
-      "equipmentSlots",
-      prov("mrlar-azur-lane-data", MRLAR_SHIPS_PATH, mrlarId, mrlar.commit),
-    );
-    add(
-      "baseStats",
-      prov("mrlar-azur-lane-data", MRLAR_SHIPS_PATH, mrlarId, mrlar.commit),
-    );
+    // The three legacy fields carry their BASIS in their provenance, so the
+    // stage a value came from travels with the value itself.
+    add("skillIds", {
+      ...prov("mrlar-azur-lane-data", MRLAR_SHIPS_PATH, mrlarId, mrlar.commit),
+      transformation: "skills[] at the MAX limit-break stage (basis: max-limit-break)",
+    });
+    add("equipmentSlots", {
+      ...prov("mrlar-azur-lane-data", MRLAR_SHIPS_PATH, mrlarId, mrlar.commit),
+      transformation: "slots[] at the MAX limit-break stage (basis: max-limit-break)",
+    });
+    add("baseStats", {
+      ...prov("mrlar-azur-lane-data", MRLAR_SHIPS_PATH, mrlarId, mrlar.commit),
+      transformation: "stats[] at limit break 0 (basis: limit-break-0)",
+    });
+    add("limitBreakStages", {
+      ...prov("mrlar-azur-lane-data", MRLAR_SHIPS_PATH, mrlarId, mrlar.commit),
+      transformation:
+        "lb_data[] joined index-wise with stats[]/slots[]/skills[]; stage identity from lb_data[].id; max_level sentinel 0 -> levelCap null",
+    });
+    add("armor", {
+      ...prov("mrlar-azur-lane-data", MRLAR_SHIPS_PATH, mrlarId, mrlar.commit),
+      transformation: "stats[0].armor kept as a CODE; label mapping deferred (no local source names it)",
+    });
     add(
       "retrofit",
       prov("mrlar-azur-lane-data", MRLAR_SHIPS_PATH, mrlarId, mrlar.commit),
@@ -505,6 +606,25 @@ export function normalizeShips(sources: LoadedSources): {
       );
     }
 
+    // Every limit-break stage the source states. This is the honest record: each
+    // stage carries its OWN stats, slots and skills, so nothing downstream has to
+    // pair fields that came from different stages.
+    const limitBreakStages = parseLimitBreakStages(mrShip, (m) => warnings.push(m));
+    const baseStage = limitBreakStages[0] ?? null;
+    const maxStage = limitBreakStages[limitBreakStages.length - 1] ?? null;
+
+    // The top-level fields are PRESERVED exactly as they were, so no existing
+    // consumer breaks — including their disagreement about which stage they came
+    // from. `basis` is what makes that disagreement impossible to miss.
+    const basis: Ship["basis"] = {
+      baseStats: "limit-break-0",
+      equipmentSlots: "max-limit-break",
+      skillIds: "max-limit-break",
+      // Computed, not declared: with a single stage (the training Bulins) LB0 IS
+      // the max stage, so there is nothing to mix.
+      mixed: limitBreakStages.length > 1,
+    };
+
     const ship: Ship = {
       id: canonicalId,
       sourceIds,
@@ -519,9 +639,12 @@ export function normalizeShips(sources: LoadedSources): {
       subClassName: mrShip.sub_class ?? null,
       releaseTimestampMs: typeof mrShip.date === "number" ? mrShip.date : null,
       servers: asStringArray(mrShip.servers),
-      skillIds: finalSkillIds(mrShip),
-      equipmentSlots: parseSlots(mrShip),
-      baseStats: firstStatBlock(mrShip),
+      skillIds: maxStage?.skillIds ?? [],
+      equipmentSlots: maxStage?.equipmentSlots ?? [],
+      baseStats: baseStage?.stats ?? null,
+      basis,
+      limitBreakStages,
+      armor: parseArmor(limitBreakStages),
       fleetTech: parseFleetTech(mrShip),
       retrofit: parseRetrofit(mrShip),
       uniqueAugmentId: typeof mrShip.unique_aug === "number" ? mrShip.unique_aug : null,

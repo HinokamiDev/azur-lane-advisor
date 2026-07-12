@@ -88,15 +88,31 @@ describe("fact coverage", () => {
   });
 
   it("detects upstream-only facts and measures them on real ships", () => {
-    const oil = audit.facts.find((f) => f.fact === "oil cost")!;
-    expect(oil.status).toBe("upstream-only");
-    expect(oil.normalizedField).toBeNull();
-    // It really is there upstream — on essentially every ship.
-    expect(oil.coverage).toBeGreaterThan(800);
-
+    // Still upstream-only: the growth coefficients exist, but the level formula
+    // that consumes them is in no local source, so they stay unnormalized.
     const growth = audit.facts.find((f) => f.fact.includes("GROWTH"))!;
     expect(growth.status).toBe("upstream-only");
+    expect(growth.normalizedField).toBeNull();
     expect(growth.coverage).toBeGreaterThan(800);
+
+    const retroNodes = audit.facts.find((f) => f.fact.includes("NODE GRAPH"))!;
+    expect(retroNodes.status).toBe("upstream-only");
+  });
+
+  it("now reports oil and the limit-break stages as NORMALIZED", () => {
+    // These were upstream-only before this slice. The audit is what proves the
+    // slice actually landed, rather than the commit message claiming it did.
+    const oil = audit.facts.find((f) => f.fact === "oil cost")!;
+    expect(oil.status).toBe("normalized");
+    expect(oil.normalizedField).toBe("limitBreakStages[].oilCost");
+    expect(oil.coverage).toBe(audit.totalShips);
+
+    const stages = audit.facts.find((f) => f.fact.startsWith("limit break stages"))!;
+    expect(stages.status).toBe("normalized");
+    expect(stages.coverage).toBe(audit.totalShips);
+
+    const unlock = audit.facts.find((f) => f.fact.startsWith("skill UNLOCK stage"))!;
+    expect(unlock.status).toBe("normalized");
   });
 
   it("classifies missing facts as missing, with zero coverage", () => {
@@ -118,20 +134,53 @@ describe("fact coverage", () => {
  * The two hazards this audit exists to surface.
  * ------------------------------------------------------------------------- */
 
-describe("limit-break mixing", () => {
-  it("reports that the record mixes stages", () => {
+describe("limit-break stages", () => {
+  it("reports that the top-level fields still mix stages — now declared", () => {
     const m = audit.limitBreakMixing;
     expect(m.statsFromStage).toContain("stats[0]");
     expect(m.slotsFromStage).toContain("slots[last]");
     expect(m.skillsFromStage).toContain("skills[last]");
-    // It is not a corner case: nearly every ship has several stages upstream.
     expect(m.affectedShips).toBeGreaterThan(800);
+    expect(audit.limitBreak.mixedBasisShips).toBe(874);
   });
 
-  it("says so loudly in the report", () => {
+  it("reports the stage coverage and the stage-count distribution", () => {
+    const lb = audit.limitBreak;
+    expect(lb.shipsWithStages).toBe(audit.totalShips);
+    expect(lb.stageCountDistribution["4"]).toBe(874);
+    expect(lb.stageCountDistribution["1"]).toBe(3);
+    // The three ships that cannot limit break are named, not swept away.
+    expect(lb.nonStandardStageCount).toHaveLength(3);
+    for (const s of lb.nonStandardStageCount) expect(s.stages).toBe(1);
+
+    // Oil and stats are stated at every stage of every ship that has it.
+    for (const stage of lb.byStage) {
+      expect(stage.withOil, stage.code).toBe(stage.ships);
+      expect(stage.withStats, stage.code).toBe(stage.ships);
+    }
+  });
+
+  it("reports what actually changes across limit break", () => {
+    const lb = audit.limitBreak;
+    expect(lb.slotsChangeBaseToMax).toBe(874); // EVERY multi-stage ship
+    expect(lb.skillsChangeBaseToMax).toBeGreaterThan(400);
+    expect(lb.statsChangeBaseToMax).toBeGreaterThan(800);
+    // The ships whose stats do NOT change are all research/PR — source truth.
+    expect(lb.statsUnchangedResearch).toBeGreaterThan(0);
+  });
+
+  it("says the stages are normalized and the retrofit effect is NOT", () => {
     const text = formatShipAudit(audit);
-    expect(text).toContain("LIMIT-BREAK MIXING");
-    expect(text).toContain("FIX THIS BEFORE ANY OPTIMIZER READS THESE FIELDS");
+    expect(text).toContain("LIMIT-BREAK STAGES — NORMALIZED");
+    expect(text).toContain("TOP-LEVEL FIELDS STILL HAVE A MIXED BASIS");
+    expect(text).toContain("RETROFIT EFFECTS ARE STILL NOT NORMALIZED");
+    expect(audit.limitBreak.retrofitStillDeferred).toBe(107);
+  });
+
+  it("keeps armor a code, with the label deliberately unmapped", () => {
+    expect(audit.limitBreak.armorCoded).toBe(audit.totalShips);
+    expect(audit.limitBreak.armorLabelled).toBe(0);
+    expect(formatShipAudit(audit)).toContain("DEFERRED rather than guessed");
   });
 });
 
