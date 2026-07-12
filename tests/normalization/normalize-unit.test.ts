@@ -35,6 +35,13 @@ function baseSources(overrides: Partial<LoadedSources["mrlar"]> = {}): LoadedSou
       shipBreakout: {},
       shipDataGroup: {},
       shipDataTrans: {},
+      // Keyed by HULL TYPE id, exactly like the real EN config. Hull 1 (dd) is
+      // what `fakeMrLarShip` uses; the game's own team_type says `vanguard`.
+      shipDataByType: {
+        "1": { ship_type: 1, type_name: "Destroyer", team_type: "vanguard", team_limit: 3 },
+        "5": { ship_type: 5, type_name: "Battleship", team_type: "main", team_limit: 3 },
+        "8": { ship_type: 8, type_name: "Submarine", team_type: "submarine", team_limit: 3 },
+      },
       equipTemplate: {},
       equipStatistics: {},
       skill: {},
@@ -145,6 +152,52 @@ describe("normalization — classification is structural", () => {
   });
 });
 
+/**
+ * `formationSide` comes from the game's own per-hull `team_type`
+ * (`EN/ShareCfg/ship_data_by_type.json`) — never from the hull code.
+ */
+describe("normalization — formation side", () => {
+  it("takes the side from the hull's team_type", () => {
+    const sources = baseSources({
+      ships: {
+        "1": fakeMrLarShip({ id: 1, gid: 10001, hull: 1 }), // dd  -> vanguard
+        "2": fakeMrLarShip({ id: 2, gid: 10002, hull: 5 }), // bb  -> main
+        "3": fakeMrLarShip({ id: 3, gid: 10003, hull: 8 }), // ss  -> submarine
+      },
+    });
+    const { ships } = normalizeShips(sources);
+    const side = (gid: string): string => ships.find((s) => s.id === gid)!.formationSide;
+    expect(side("10001")).toBe("vanguard");
+    expect(side("10002")).toBe("main");
+    expect(side("10003")).toBe("submarine");
+  });
+
+  it("marks a hull with no team_type entry unsupported, and warns", () => {
+    const sources = baseSources({
+      // Hull 25 ("special") has no entry in the fixture, exactly as hull 25 has
+      // none in the real EN config.
+      ships: { "1": fakeMrLarShip({ id: 1, gid: 10009, hull: 25 }) },
+    });
+    const { ships } = normalizeShips(sources);
+    const ship = ships[0]!;
+    // Never silently defaults into main or vanguard.
+    expect(ship.formationSide).toBe("unsupported");
+    expect(ship.warnings.some((w) => w.includes("team_type"))).toBe(true);
+  });
+
+  it("records provenance pointing at the hull's entry in the EN config", () => {
+    const sources = baseSources({
+      ships: { "1": fakeMrLarShip({ id: 1, gid: 10001, hull: 5 }) },
+    });
+    const { ships } = normalizeShips(sources);
+    const p = ships[0]!.provenance["formationSide"]![0]!;
+    expect(p.source).toBe("azur-lane-tools-data");
+    expect(p.sourcePath).toBe("EN/ShareCfg/ship_data_by_type.json");
+    expect(p.sourceId).toBe("5"); // the HULL id, not the ship id
+    expect(p.transformation).toContain("team_type");
+  });
+});
+
 describe("normalization — broken references", () => {
   it("flags a ship referencing an unknown skill id", () => {
     const ships: Ship[] = [
@@ -165,6 +218,7 @@ describe("normalization — broken references", () => {
           isLittleForm: false,
         },
         hullType: { id: 1, code: "dd" },
+        formationSide: "vanguard",
         faction: { id: 1, code: "eagle_union" },
         rarity: { id: 3, code: "rare" },
         className: null,

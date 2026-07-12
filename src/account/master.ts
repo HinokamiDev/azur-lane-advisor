@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
 import { Equipment, Ship, Skill } from "../normalization/schemas.ts";
+import type { FormationSide } from "../normalization/schemas.ts";
 import { EQUIPMENT_TYPES, HULL_TYPES } from "../normalization/catalogs.ts";
 import { lookup } from "../normalization/lookup.ts";
 import { MASTER_DIR_REL } from "../normalization/sync.ts";
@@ -49,6 +50,14 @@ export interface MasterShipView {
   readonly rarity: string;
   readonly faction: string;
   readonly hullType: string;
+  /**
+   * Which fleet side this ship deploys on, from master `formationSide` — the
+   * game's own per-hull `team_type`. Never derived from the hull code here.
+   *
+   * This view satisfies `PlacementShip` structurally, so it can be handed
+   * straight to `evaluatePlacement` in `src/fleet/formation.ts`.
+   */
+  readonly formationSide: FormationSide;
   readonly skills: readonly MasterSkillView[];
   readonly slots: readonly MasterShipSlot[];
 }
@@ -170,6 +179,7 @@ function shipView(s: Ship, skillsById: ReadonlyMap<string, Skill>): MasterShipVi
     rarity: s.rarity.code,
     faction: s.faction.code,
     hullType: s.hullType.code,
+    formationSide: s.formationSide,
     skills,
     slots: shipSlots(s),
   };

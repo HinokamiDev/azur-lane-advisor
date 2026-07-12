@@ -165,6 +165,20 @@ export interface RawEnShipStatistics {
   default_equip_list?: number[];
 }
 
+/**
+ * One entry of `EN/ShareCfg/ship_data_by_type.json`, keyed by HULL TYPE id.
+ *
+ * `team_type` is the game's own fleet-side label. Every field is optional here
+ * because the file also carries a non-numeric `"all"` aggregate key that has
+ * none of them — callers must tolerate its absence rather than assume a side.
+ */
+export interface RawEnShipDataByType {
+  ship_type?: number;
+  type_name?: string;
+  team_type?: string | number;
+  team_limit?: number;
+}
+
 export interface RawEnEquipTemplate {
   id: number;
   type: number;
@@ -235,6 +249,7 @@ export interface LoadedSources {
     readonly shipBreakout: Record<string, unknown>;
     readonly shipDataGroup: Record<string, unknown>;
     readonly shipDataTrans: Record<string, unknown>;
+    readonly shipDataByType: Record<string, RawEnShipDataByType>;
     readonly equipTemplate: Record<string, RawEnEquipTemplate>;
     readonly equipStatistics: Record<string, RawEnEquipStatistics>;
     readonly skill: Record<string, RawEnSkill>;
@@ -317,6 +332,11 @@ export function loadSources(projectRoot: string): LoadedSources {
     ),
     shipDataTrans: readJson<Record<string, unknown>>(
       join(rawEnPath, "EN/ShareCfg/ship_data_trans.json"),
+    ),
+    // Keyed by HULL TYPE id (plus a non-numeric "all" key). Carries the game's
+    // own `team_type` — the authority for which fleet side a hull deploys on.
+    shipDataByType: readJson<Record<string, RawEnShipDataByType>>(
+      join(rawEnPath, "EN/ShareCfg/ship_data_by_type.json"),
     ),
     equipTemplate: readJson<Record<string, RawEnEquipTemplate>>(
       join(rawEnPath, "EN/sharecfgdata/equip_data_template.json"),

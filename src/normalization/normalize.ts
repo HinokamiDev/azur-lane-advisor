@@ -13,7 +13,7 @@ import {
   SKILL_TYPES,
   resolveCatalog,
 } from "./catalogs.ts";
-import type { LoadedSources, MrLarShip } from "./loaders.ts";
+import type { LoadedSources, MrLarShip, RawEnShipDataByType } from "./loaders.ts";
 import type {
   Augment,
   Equipment,
@@ -26,6 +26,7 @@ import type {
 import type { z } from "zod";
 import {
   ConflictRecord as ConflictRecordSchema,
+  FormationSide,
   InvalidReference as InvalidReferenceSchema,
   UnmatchedRecord as UnmatchedRecordSchema,
 } from "./schemas.ts";
@@ -96,6 +97,33 @@ function firstStatBlock(ship: MrLarShip): Ship["baseStats"] {
     else if (v === null) out[k] = null;
   }
   return out;
+}
+
+/**
+ * The fleet side a hull deploys on, from the game's OWN `team_type`.
+ *
+ * `EN/ShareCfg/ship_data_by_type.json` is keyed by hull-type id and states the
+ * side directly, so nothing here is inferred from the hull code or from game
+ * knowledge. It resolves every special hull on its own: `ar` (Repair) and `bm`
+ * (Monitor) are `main`; `cb` (Large Cruiser) and `ae` (Munition Ship) are
+ * `vanguard`; `ssv` (Aviation Submarine) is `submarine`; and the two DDG hulls
+ * split by their own entries — `ddgv` is vanguard while `ddgm` is main.
+ *
+ * A hull with no entry, or with a `team_type` the game does not use for
+ * deployment, resolves to `unsupported`. That is deliberate: an unclassifiable
+ * hull must never silently default into a real fleet side.
+ */
+function formationSideFor(
+  hullId: number,
+  byType: Record<string, RawEnShipDataByType>,
+): Ship["formationSide"] {
+  const entry = byType[String(hullId)];
+  const raw = entry?.team_type;
+  if (typeof raw !== "string") return "unsupported";
+  const parsed = FormationSide.safeParse(raw);
+  // `unsupported` is not a real `team_type`, so a literal match on it is a
+  // source value we do not understand — treat it as unsupported anyway.
+  return parsed.success && parsed.data !== "unsupported" ? parsed.data : "unsupported";
 }
 
 function parseSlots(ship: MrLarShip): Ship["equipmentSlots"] {
@@ -188,6 +216,7 @@ const RAWEN_SHIP_STATS_PATH = "EN/sharecfgdata/ship_data_statistics.json";
 const RAWEN_EQUIP_TEMPLATE_PATH = "EN/sharecfgdata/equip_data_template.json";
 const RAWEN_EQUIP_STATS_PATH = "EN/sharecfgdata/equip_data_statistics.json";
 const RAWEN_SKILL_PATH = "EN/ShareCfg/skill_data_template.json";
+const RAWEN_SHIP_BY_TYPE_PATH = "EN/ShareCfg/ship_data_by_type.json";
 const FERNANDO_SHIP_PATH = "ship.json";
 const FERNANDO_EQUIP_PATH = "equipment.json";
 const FERNANDO_SKILL_PATH = "skill.json";
@@ -325,6 +354,17 @@ export function normalizeShips(sources: LoadedSources): {
       "hullType",
       prov("mrlar-azur-lane-data", MRLAR_SHIPS_PATH, mrlarId, mrlar.commit),
     );
+    // The side comes from the game's own per-hull `team_type`, so its provenance
+    // is the raw EN config keyed by HULL id — not the MrLar ship record.
+    add("formationSide", {
+      ...prov(
+        "azur-lane-tools-data",
+        RAWEN_SHIP_BY_TYPE_PATH,
+        String(mrShip.hull),
+        rawEn.commit,
+      ),
+      transformation: "team_type of the ship's hull type",
+    });
     add(
       "faction",
       prov("mrlar-azur-lane-data", MRLAR_SHIPS_PATH, mrlarId, mrlar.commit),
@@ -456,6 +496,13 @@ export function normalizeShips(sources: LoadedSources): {
 
     const cls = shipClassification(mrShip);
 
+    const formationSide = formationSideFor(mrShip.hull, rawEn.shipDataByType);
+    if (formationSide === "unsupported") {
+      warnings.push(
+        `hull ${mrShip.hull} has no usable team_type in ${RAWEN_SHIP_BY_TYPE_PATH}; formation side is unsupported`,
+      );
+    }
+
     const ship: Ship = {
       id: canonicalId,
       sourceIds,
@@ -463,6 +510,7 @@ export function normalizeShips(sources: LoadedSources): {
       aliases,
       classification: cls,
       hullType: resolveCatalog(HULL_TYPES, mrShip.hull),
+      formationSide,
       faction: resolveCatalog(NATIONS, mrShip.nation),
       rarity: resolveCatalog(RARITIES, mrShip.rarity),
       className: mrShip.class ?? null,

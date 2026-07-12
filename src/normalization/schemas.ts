@@ -42,6 +42,22 @@ export type IntCodeRef = z.infer<typeof IntCodeRef>;
 
 // ---------- Ship ----------
 
+/**
+ * Which side of a fleet a ship may be deployed on.
+ *
+ * NOT inferred from the hull code and NOT from game knowledge: this is the
+ * game's own `team_type`, read from `EN/ShareCfg/ship_data_by_type.json`, which
+ * is keyed by hull-type id and states the side outright (`"vanguard"`, `"main"`,
+ * `"submarine"`).
+ *
+ * `unsupported` means the hull has NO `team_type` entry in that file. It is an
+ * explicit "we do not know how to deploy this", never a silent fallback to a
+ * real side — a hull we cannot classify must not quietly become main or
+ * vanguard.
+ */
+export const FormationSide = z.enum(["main", "vanguard", "submarine", "unsupported"]);
+export type FormationSide = z.infer<typeof FormationSide>;
+
 export const ShipClassification = z.object({
   isBase: z.boolean(),
   hasRetrofit: z.boolean(),
@@ -109,6 +125,8 @@ export const Ship = z.object({
   aliases: z.array(z.string()),
   classification: ShipClassification,
   hullType: IntCodeRef,
+  /** The game's own `team_type` for this ship's hull. See {@link FormationSide}. */
+  formationSide: FormationSide,
   faction: IntCodeRef,
   rarity: IntCodeRef,
   className: z.string().nullable(),

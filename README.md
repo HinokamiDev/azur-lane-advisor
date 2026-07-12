@@ -27,13 +27,44 @@ Implemented:
 - **Ship equipment loadouts** — assign one physical copy to one real ship slot,
   validated against master data. See [Ship loadouts](#ship-loadouts).
 
+- **Surface fleet formation rules** (`src/fleet/formation.ts`) — the domain
+  foundation only. See [Fleet formation](#fleet-formation).
+
 Not yet implemented:
 
-- Fleet building, fleet positions, scoring, optimization, automatic equipment
-  selection.
+- Saved fleets, fleet CRUD, a Fleets tab, or any fleet API. The formation rules
+  exist; nothing persists a fleet yet.
+- Submarine fleet building.
+- Fleet scoring, optimization, recommendations, automatic fleet generation.
 - Augment, retrofit, affinity, oath, and duplicate-ship tracking.
 - Account screenshot import, OCR.
 - Recommendation logic and tier lists.
+
+## Fleet formation
+
+Surface formation eligibility is **derived from master data**, not from the hull
+code and not from game knowledge. Normalization reads the game's own `team_type`
+from `EN/ShareCfg/ship_data_by_type.json` (keyed by hull-type id) into
+`ship.formationSide`, which is one of `main`, `vanguard`, `submarine`, or
+`unsupported`. A hull the source does not classify becomes `unsupported` and is
+never silently defaulted into a real side. The field carries provenance back to
+that file.
+
+This resolves every special hull from the source itself: Repair and Monitor are
+`main`; Large Cruiser and Munition Ship are `vanguard`; Aviation Submarine is
+`submarine`; and the Tempesta sailing frigates split across all three sides.
+
+`src/fleet/formation.ts` defines the **canonical six positions** of a normal
+surface fleet — `main-wing-1`, `main-flagship`, `main-wing-2`, `vanguard-lead`,
+`vanguard-middle`, `vanguard-rear` — in deterministic order, with exactly one
+flagship. Position ids are stored identities; display labels are derived
+separately. `evaluatePlacement` answers whether a ship may occupy a position and
+returns structured reasons.
+
+The module is pure formation rules. It has **no** Dock ownership, duplicate-ship,
+or occupied-position logic — those belong to a saved-fleet layer that does not
+exist yet. **Submarine fleet building is not implemented**, and there are no
+saved fleets and no fleet UI.
 
 ## Prerequisites
 
