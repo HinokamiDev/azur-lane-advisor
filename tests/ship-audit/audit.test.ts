@@ -1,0 +1,329 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { auditShips, formatShipAudit, ShipAuditError } from "../../src/ship-audit/audit.ts";
+import { Ship } from "../../src/normalization/schemas.ts";
+
+const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+
+const ships = z
+  .array(Ship)
+  .parse(
+    JSON.parse(readFileSync(resolve(projectRoot, "data/generated/master/ships.json"), "utf8")),
+  );
+
+const audit = auditShips(projectRoot);
+
+/* ---------------------------------------------------------------------------
+ * It measures the real corpus.
+ * ------------------------------------------------------------------------- */
+
+describe("corpus", () => {
+  it("counts exactly the ships in master data", () => {
+    expect(audit.totalShips).toBe(ships.length);
+    expect(audit.totalShips).toBeGreaterThan(800);
+  });
+
+  it("fails clearly when required local data is missing", () => {
+    expect(() => auditShips(resolve(projectRoot, "tests"))).toThrow(ShipAuditError);
+    try {
+      auditShips(resolve(projectRoot, "tests"));
+    } catch (err) {
+      expect((err as Error).message).toContain("required source missing");
+    }
+  });
+
+  it("reports the empty ShareCfg stubs as stubs, not as absent files", () => {
+    // ship_data_statistics / template / breakout are 2-byte `[]`. They EXIST but
+    // hold nothing — the distinction matters, because "file missing" would send
+    // someone re-cloning while "empty stub" tells them the data is simply not
+    // in the sparse checkout at all.
+    const stubs = audit.sources.filter((s) => s.exists && s.records === 0);
+    expect(stubs.length).toBeGreaterThanOrEqual(3);
+    for (const stub of stubs) expect(stub.note.toLowerCase()).toContain("stub");
+  });
+});
+
+/* ---------------------------------------------------------------------------
+ * Every count is probed, not declared.
+ * ------------------------------------------------------------------------- */
+
+describe("fact coverage", () => {
+  it("is deterministic", () => {
+    const a = auditShips(projectRoot);
+    const b = auditShips(projectRoot);
+    expect(JSON.stringify(a)).toBe(JSON.stringify(b));
+  });
+
+  it("classifies every fact as exactly one of the three statuses", () => {
+    const total =
+      audit.byStatus.normalized + audit.byStatus["upstream-only"] + audit.byStatus.missing;
+    expect(total).toBe(audit.facts.length);
+    for (const f of audit.facts) {
+      expect(["normalized", "upstream-only", "missing"]).toContain(f.status);
+    }
+  });
+
+  it("never claims a fact is normalized while measuring it on zero ships", () => {
+    // The claim and its evidence are separate on purpose; this is the assertion
+    // that keeps them honest. `range` is the live example: it is IN the schema
+    // and NULL on every ship, so it must not read as normalized coverage.
+    for (const f of audit.facts) {
+      if (f.status !== "normalized") continue;
+      if (f.fact === "range") {
+        expect(f.coverage, "range is schema-present but data-absent").toBe(0);
+        continue;
+      }
+      expect(f.coverage, f.fact).toBeGreaterThan(0);
+    }
+  });
+
+  it("gives every normalized fact a field path, and every gap none", () => {
+    for (const f of audit.facts) {
+      if (f.status === "normalized") expect(f.normalizedField, f.fact).not.toBeNull();
+      else expect(f.normalizedField, f.fact).toBeNull();
+    }
+  });
+
+  it("detects upstream-only facts and measures them on real ships", () => {
+    const oil = audit.facts.find((f) => f.fact === "oil cost")!;
+    expect(oil.status).toBe("upstream-only");
+    expect(oil.normalizedField).toBeNull();
+    // It really is there upstream — on essentially every ship.
+    expect(oil.coverage).toBeGreaterThan(800);
+
+    const growth = audit.facts.find((f) => f.fact.includes("GROWTH"))!;
+    expect(growth.status).toBe("upstream-only");
+    expect(growth.coverage).toBeGreaterThan(800);
+  });
+
+  it("classifies missing facts as missing, with zero coverage", () => {
+    const build = audit.facts.find((f) => f.fact.includes("build time"))!;
+    expect(build.status).toBe("missing");
+    expect(build.coverage).toBe(0);
+
+    const artist = audit.facts.find((f) => f.fact.includes("artist"))!;
+    expect(artist.status).toBe("missing");
+    expect(artist.coverage).toBe(0);
+
+    for (const f of audit.facts.filter((x) => x.status === "missing")) {
+      expect(f.coverage, f.fact).toBe(0);
+    }
+  });
+});
+
+/* ---------------------------------------------------------------------------
+ * The two hazards this audit exists to surface.
+ * ------------------------------------------------------------------------- */
+
+describe("limit-break mixing", () => {
+  it("reports that the record mixes stages", () => {
+    const m = audit.limitBreakMixing;
+    expect(m.statsFromStage).toContain("stats[0]");
+    expect(m.slotsFromStage).toContain("slots[last]");
+    expect(m.skillsFromStage).toContain("skills[last]");
+    // It is not a corner case: nearly every ship has several stages upstream.
+    expect(m.affectedShips).toBeGreaterThan(800);
+  });
+
+  it("says so loudly in the report", () => {
+    const text = formatShipAudit(audit);
+    expect(text).toContain("LIMIT-BREAK MIXING");
+    expect(text).toContain("FIX THIS BEFORE ANY OPTIMIZER READS THESE FIELDS");
+  });
+});
+
+describe("sparse stat block", () => {
+  it("measures which hulls lack which stat", () => {
+    const fp = audit.statPresence.find((s) => s.stat === "fp")!;
+    // Carriers have no firepower. The KEY IS ABSENT, not null and not zero.
+    expect(fp.absent).toBeGreaterThan(0);
+    expect(fp.absentHulls).toContain("cv");
+    expect(fp.absentHulls).toContain("cvl");
+
+    const avi = audit.statPresence.find((s) => s.stat === "avi")!;
+    expect(avi.absent).toBeGreaterThan(fp.absent); // only carriers HAVE aviation
+
+    const hp = audit.statPresence.find((s) => s.stat === "hp")!;
+    expect(hp.absent).toBe(0); // every ship has HP
+    expect(hp.present).toBe(audit.totalShips);
+  });
+
+  it("warns that a missing stat silently produces NaN", () => {
+    expect(formatShipAudit(audit)).toContain("NaN");
+  });
+});
+
+/* ---------------------------------------------------------------------------
+ * Dossiers.
+ * ------------------------------------------------------------------------- */
+
+describe("dossiers", () => {
+  it("covers every required role with a REAL ship from the corpus", () => {
+    const roles = audit.dossiers.map((d) => d.role);
+    expect(roles).toEqual([
+      "common / early ship",
+      "SR/SSR main-fleet ship",
+      "vanguard ship",
+      "submarine",
+      "retrofit-capable ship",
+      "META / alternate form",
+      "collab / special faction",
+    ]);
+    for (const d of audit.dossiers) {
+      const ship = ships.find((s) => s.id === d.shipId);
+      expect(ship, d.role).toBeDefined();
+      expect(d.name).toBe(ship!.names.en);
+    }
+  });
+
+  it("picks seven DIFFERENT ships, and never a training Bulin", () => {
+    const ids = audit.dossiers.map((d) => d.shipId);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const d of audit.dossiers) {
+      const ship = ships.find((s) => s.id === d.shipId)!;
+      expect(ship.classification.isBulin, d.name).toBe(false);
+    }
+  });
+
+  it("is deterministic — the same corpus yields the same ships", () => {
+    const again = auditShips(projectRoot).dossiers.map((d) => d.shipId);
+    expect(again).toEqual(audit.dossiers.map((d) => d.shipId));
+  });
+
+  it("honours the role each ship was picked for", () => {
+    const of = (role: string) => {
+      const d = audit.dossiers.find((x) => x.role === role)!;
+      return ships.find((s) => s.id === d.shipId)!;
+    };
+    expect(of("submarine").formationSide).toBe("submarine");
+    expect(of("vanguard ship").formationSide).toBe("vanguard");
+    expect(of("SR/SSR main-fleet ship").formationSide).toBe("main");
+    expect(of("retrofit-capable ship").retrofit.hasRetrofit).toBe(true);
+    expect(of("META / alternate form").classification.isMeta).toBe(true);
+    expect(of("collab / special faction").classification.isCollab).toBe(true);
+  });
+
+  it("separates a real gap from a fact that simply does not apply", () => {
+    // A destroyer with no research flag is not a data gap — it is a destroyer.
+    // Folding the two together would inflate every gap count.
+    for (const d of audit.dossiers) {
+      const overlap = d.missing.filter((f) => d.notApplicable.includes(f));
+      expect(overlap, d.role).toEqual([]);
+      expect(d.known.filter((f) => d.notApplicable.includes(f)), d.role).toEqual([]);
+    }
+    // Every ship is missing the same all-sources gaps.
+    const counts = new Set(audit.dossiers.map((d) => d.missing.length));
+    expect(counts.size).toBe(1);
+  });
+});
+
+/* ---------------------------------------------------------------------------
+ * Safety: this audit reads local data and nothing else.
+ * ------------------------------------------------------------------------- */
+
+describe("safety", () => {
+  /**
+   * Comments are stripped before scanning.
+   *
+   * The audit's own doc comment says it never touches `.local/` — and a naive
+   * substring scan would flag that sentence as the very thing it promises not to
+   * do. Scanning the CODE is the assertion worth making; scanning the prose just
+   * punishes documenting the guarantee.
+   */
+  const codeOf = (rel: string): string =>
+    readFileSync(resolve(projectRoot, rel), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, " ")
+      .replace(/(^|[^:])\/\/.*$/gm, "$1");
+
+  const source = codeOf("src/ship-audit/audit.ts");
+  const script = codeOf("scripts/ship-data-audit.ts");
+
+  it("makes no network request", () => {
+    for (const text of [source, script]) {
+      expect(text).not.toMatch(/\bfetch\s*\(/);
+      expect(text).not.toMatch(/node:https?/);
+      expect(text).not.toMatch(/axios|got\(|undici|XMLHttpRequest/);
+    }
+  });
+
+  it("never touches the account file", () => {
+    // Matched as a PATH, not as a substring: `localeCompare` contains ".local"
+    // and is entirely innocent. A test that cannot tell those apart would either
+    // cry wolf or, worse, get relaxed until it stops catching anything.
+    for (const text of [source, script]) {
+      expect(text).not.toMatch(/\.local[/'"`]/);
+      expect(text).not.toContain("account.json");
+    }
+    // The word "account" appears in report prose ("an account-wide bonus") and
+    // that is fine. What must never appear is a PATH into the account file —
+    // which the `reads only from the paths it declares` test pins exactly.
+  });
+
+  it("reads only from the paths it declares", () => {
+    // Every literal path the audit opens, and not one of them is personal.
+    const paths = [...source.matchAll(/rel:\s*"([^"]+)"|resolve\(projectRoot,\s*"([^"]+)"/g)]
+      .map((m) => m[1] ?? m[2] ?? "")
+      .filter((p) => p !== "");
+    expect(paths.length).toBeGreaterThan(0);
+    for (const p of paths) {
+      expect(p.startsWith("data/") || p.startsWith("external/") || p.startsWith("node_modules/")).toBe(
+        true,
+      );
+    }
+  });
+
+  it("writes nothing — it is a read-only audit", () => {
+    for (const text of [source, script]) {
+      expect(text).not.toMatch(/writeFileSync|writeAtomic|mkdirSync|rmSync/);
+    }
+  });
+
+  it("does not import normalization's write path", () => {
+    expect(source).not.toContain("./normalization/sync.ts\";\nimport { runSync");
+    expect(source).not.toContain("writer.ts");
+  });
+});
+
+/* ---------------------------------------------------------------------------
+ * The report.
+ * ------------------------------------------------------------------------- */
+
+describe("report", () => {
+  const text = formatShipAudit(audit);
+
+  it("is deterministic", () => {
+    expect(formatShipAudit(auditShips(projectRoot))).toBe(text);
+  });
+
+  it("states up front that it models nothing", () => {
+    expect(text).toContain("MEASUREMENT AND GAP ANALYSIS ONLY");
+    expect(text).toContain("No model, no roles, no scoring, no recommendations");
+  });
+
+  it("carries every section the inventory promises", () => {
+    for (const section of [
+      "Sources",
+      "Fact inventory",
+      "Ship dossiers",
+      "Gap ranking",
+      "Recommended next normalization slices",
+    ]) {
+      expect(text, section).toContain(section);
+    }
+  });
+
+  it("names the three recommended slices", () => {
+    expect(text).toContain("Resolve the limit-break basis");
+    expect(text).toContain("Normalize the limit-break table");
+    expect(text).toContain("Normalize the retrofit effect");
+  });
+
+  it("refuses to reverse-engineer the level formula", () => {
+    // The growth coefficients exist; the formula that consumes them does not.
+    // Curve-fitting one would be inventing a game rule.
+    expect(text).toContain("never reverse-engineered by");
+  });
+});

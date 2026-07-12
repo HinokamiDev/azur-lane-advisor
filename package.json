@@ -18,6 +18,7 @@
     "data:validate": "tsx scripts/data-validate.ts",
     "data:lookup": "tsx scripts/data-lookup.ts",
     "skills:audit": "tsx scripts/skill-data-audit.ts",
+    "ships:audit": "tsx scripts/ship-data-audit.ts",
     "assets:sync": "tsx scripts/assets-sync.ts",
     "assets:lookup": "tsx scripts/assets-lookup.ts",
     "account": "tsx scripts/account.ts",
