@@ -186,6 +186,67 @@ export type Equipment = z.infer<typeof Equipment>;
 
 // ---------- Skill ----------
 
+/**
+ * What ONE raw value token actually is, classified strictly.
+ *
+ * `values` is a text-substitution table, not a magnitude table, so a token is
+ * only ever called a number when the WHOLE token is one:
+ *
+ *   percent          "12.5%"                  — a magnitude, unit in the kind
+ *   scalar           "40"                     — a magnitude, unitless
+ *   level-reference  "Lv.3"                   — a barrage/skill level, NOT a magnitude
+ *   prose            " and Crit Rate by 3.0%" — a sentence fragment; never parsed
+ *   empty            ""                       — the slot contributes nothing at this level
+ *
+ * `empty` is not a defensive placeholder: 58 real tokens are empty strings, in
+ * slots whose text only appears above a certain level.
+ */
+export const SkillTokenKind = z.enum(["percent", "scalar", "level-reference", "prose", "empty"]);
+export type SkillTokenKind = z.infer<typeof SkillTokenKind>;
+
+export const SkillParameterLevel = z.object({
+  /** 1-based skill level. */
+  level: z.number().int().positive(),
+  /** The source token, ALWAYS preserved verbatim whatever its kind. */
+  raw: z.string(),
+  kind: SkillTokenKind,
+  /**
+   * The magnitude, only for `percent` and `scalar`. Null for every other kind.
+   *
+   * Percent is stored AS WRITTEN: "12.5%" -> 12.5, never 0.125. The `kind`
+   * carries the unit, so nothing is scaled and nothing is lost.
+   */
+  numericValue: z.number().nullable(),
+  /**
+   * The level a `level-reference` points at ("Lv.3" -> 3). Null otherwise.
+   *
+   * Deliberately a separate field from `numericValue`: a barrage level is not a
+   * magnitude and must never be summed or compared as one.
+   */
+  referencedLevel: z.number().int().positive().nullable(),
+});
+export type SkillParameterLevel = z.infer<typeof SkillParameterLevel>;
+
+/**
+ * One structured value slot, bound to its `$N` placeholder, for every level.
+ *
+ * The slot is the ground truth: `values[0]` is always `$1`, regardless of where
+ * — or whether — the description mentions it. A slot the prose never references
+ * is kept and marked `referenced: false`, never dropped.
+ *
+ * This binds VALUES to PLACEHOLDERS. It does not identify effects, stats,
+ * targets, triggers or roles — none of which exist in structured form.
+ */
+export const SkillParameter = z.object({
+  /** 1-based, matching the placeholder: index 1 is `values[0]` is `$1`. */
+  index: z.number().int().positive(),
+  placeholder: z.string().min(1),
+  /** Whether the canonical English description actually references this slot. */
+  referenced: z.boolean(),
+  levels: z.array(SkillParameterLevel),
+});
+export type SkillParameter = z.infer<typeof SkillParameter>;
+
 export const Skill = z.object({
   id: z.string().min(1),
   sourceIds: SourceIdentifiers,
@@ -194,8 +255,14 @@ export const Skill = z.object({
   opsiDescription: z.string().nullable(),
   type: IntCodeRef,
   maxLevel: z.number().int(),
+  /** The raw substitution table, preserved verbatim. Never replaced. */
   values: z.array(z.array(z.string())),
   opsiValues: z.array(z.array(z.string())).nullable(),
+  /**
+   * `values`, bound to the description's `$N` placeholders and classified.
+   * Additive: `values` remains the untouched source of truth.
+   */
+  parameters: z.array(SkillParameter),
   iconRef: z.union([z.string(), z.number().int()]).nullable(),
   provenance: ProvenanceMap,
   warnings: z.array(z.string()),

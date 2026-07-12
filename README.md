@@ -18,6 +18,12 @@ Implemented:
   provenance, conflict / unmatched / invalid-reference reports.
 - Data validation (`npm run data:validate`).
 - Data lookup CLI (`npm run data:lookup`).
+- **Normalized skill parameters** — each skill's `$N` description placeholders are
+  bound to their structured value slots and classified per level (`percent`,
+  `scalar`, `level-reference`, `prose`, `empty`), with the raw token always
+  preserved. This normalizes *magnitudes*, **not effects**: it does not identify
+  stats, targets, triggers or roles, which exist only in localized prose. Measure
+  it with `npm run skills:audit`; see [docs/skill-data-audit.md](docs/skill-data-audit.md).
 - **Personal Dock tracker** (`npm run account`) — ships, levels, skill levels,
   observations, changes, and confirmations, stored locally. See
   [Personal Dock tracker](#personal-dock-tracker).

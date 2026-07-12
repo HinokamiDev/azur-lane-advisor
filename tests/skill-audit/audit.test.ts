@@ -9,10 +9,10 @@ import {
   auditSkills,
   formatAudit,
   placeholderCount,
-  valueShape,
   SkillAuditError,
   type SkillAudit,
 } from "../../src/skill-audit/audit.ts";
+import { classifyToken } from "../../src/normalization/skill-parameters.ts";
 import { Ship, Skill } from "../../src/normalization/schemas.ts";
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -147,21 +147,23 @@ describe("magnitude measurement", () => {
   });
 
   it("separates real magnitudes from level refs and embedded prose", () => {
-    expect(valueShape("12.0%")).toBe("percent");
-    expect(valueShape("+0.8%")).toBe("percent");
-    expect(valueShape("40")).toBe("plainNumber");
-    expect(valueShape("3.5s")).toBe("seconds");
+    // The audit reuses the PRODUCTION classifier, so the report can never
+    // disagree with the data it describes.
+    expect(classifyToken("12.0%")).toBe("percent");
+    expect(classifyToken("+0.8%")).toBe("percent");
+    expect(classifyToken("40")).toBe("scalar");
     // A barrage level reference is NOT a magnitude.
-    expect(valueShape("Lv.3")).toBe("levelRef");
+    expect(classifyToken("Lv.3")).toBe("level-reference");
     // Prose really does appear inside value slots — it must not pass as a number.
-    expect(valueShape("and Crit Rate by 5%")).toBe("prose");
-    expect(valueShape("(Power++)")).toBe("prose");
+    expect(classifyToken("and Crit Rate by 5%")).toBe("prose");
+    expect(classifyToken("(Power++)")).toBe("prose");
 
-    const shapes = audit.parameterisation.valueShapes;
-    expect(shapes.percent).toBeGreaterThan(0);
-    expect(shapes.levelRef).toBeGreaterThan(0);
+    const kinds = audit.parameterisation.tokenKinds;
+    expect(kinds.percent).toBeGreaterThan(0);
+    expect(kinds["level-reference"]).toBeGreaterThan(0);
     // The audit's central caveat: `values` is a text-substitution table.
-    expect(shapes.prose).toBeGreaterThan(0);
+    expect(kinds.prose).toBeGreaterThan(0);
+    expect(kinds.empty).toBeGreaterThan(0);
   });
 });
 
@@ -233,7 +235,9 @@ describe("boundaries", () => {
     const source = await import("node:fs/promises").then((fs) =>
       fs.readFile(resolve(projectRoot, "src/skill-audit/audit.ts"), "utf8"),
     );
-    expect(source).not.toMatch(/account|\.local/i);
+    // Match actual account access, not any word containing "local"
+    // (`localeCompare` tripped a looser pattern).
+    expect(source).not.toMatch(/\.local\/|account\.json|src\/account|AZUR_LANE_ACCOUNT/i);
   });
 
   it("lists the empty effect-config stubs, which is the central negative finding", () => {

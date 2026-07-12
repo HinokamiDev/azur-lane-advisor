@@ -94,7 +94,8 @@ Four coarse buckets. Useful as a prior, far too blunt to be a role.
 | A | `id` | 3,103 | 100% | canonical id; the ship join key |
 | A | `type` | 3,103 | 100% | the only structured classifier — 4 values |
 | A | `maxLevel` | 3,103 | 100% | indexes every `values` slot |
-| A | `values` | 1,784 | 57.5% | per-parameter, per-level **magnitudes** |
+| A | `values` | 1,784 | 57.5% | per-parameter, per-level **magnitudes** (raw) |
+| A | `parameters` | 1,784 | 57.5% | **`$N` bound to `values[N-1]`, tokens classified** |
 | A | `opsiValues` | 33 | 1.1% | OpSi magnitudes, same shape |
 | A | `name` | 3,102 | 100% | display only |
 | A | `iconRef` | 2,764 | 89.1% | display only |
@@ -136,6 +137,129 @@ minority of skills. **Durations are not in `values` at all.**
 The 61 placeholder/slot mismatches are a second concrete hazard: the positional
 `$N` ↔ `values[N-1]` mapping is *usually* sound but not universally so, and must
 be validated per skill rather than assumed.
+
+## The normalized parameter layer
+
+**Implemented.** `Skill.parameters` binds each description placeholder `$N` to
+its structured value slot `values[N-1]` and classifies every token, for every
+level. It is **parameter normalization, not effect extraction**: it answers
+*"what is the value of `$1` at level 7?"* and nothing else. It does **not**
+identify effects, stats, targets, triggers, durations or roles — none of which
+exist in structured form (see the tier tables above).
+
+`values` is preserved verbatim and is never replaced.
+
+### Shape
+
+```jsonc
+{
+  "index": 4,             // 1-based: index 4 is values[3] is "$4"
+  "placeholder": "$4",
+  "referenced": true,     // does the canonical description actually mention it?
+  "levels": [
+    { "level": 3, "raw": "Lv.3", "kind": "level-reference",
+      "numericValue": null, "referencedLevel": 3 }
+  ]
+}
+```
+
+The **slot is the ground truth**, not the prose: one parameter per value slot,
+in slot order. A slot the description never mentions is kept and marked
+`referenced: false` (55 such slots). A placeholder with no slot behind it cannot
+become a parameter — there is no data for it — so it becomes a warning instead.
+
+### Binding rules
+
+- `$N` binds to `values[N-1]`, always. **Order in the prose is irrelevant**: a
+  description that mentions `$2` before `$1` still binds `$2` to slot 2.
+- A **repeated** placeholder is one parameter, not two. 287 skills repeat one.
+- Placeholder sets are **not assumed contiguous**. 8 skills use `$1` and `$3`
+  with no `$2`; slot 2 is preserved, unreferenced, and does not shift.
+- Multi-digit indices (`$12`) are parsed as one index. None occur today, but the
+  syntax permits them and a future sync must not read `$12` as `$1`.
+
+### Token classification
+
+Strict, deterministic, whole-token. A token is a number **only** when the entire
+token is one, after trimming surrounding whitespace.
+
+| Kind | Accepts | Example | Numeric? |
+| --- | --- | --- | :-: |
+| `percent` | `^[+-]?\d+(\.\d+)?%$` | `12.5%`, `-5%` | yes |
+| `scalar` | `^[+-]?\d+(\.\d+)?$` | `40`, `-3`, `1.5` | yes |
+| `level-reference` | `^Lv\.?\s?\d+$` | `Lv.3` | **no** |
+| `prose` | anything else | `" and Crit Rate by 3.0%"` | no |
+| `empty` | `""` | `""` | no |
+
+Three deliberate consequences:
+
+- **`Lv.3` is not a magnitude.** Its level is exposed as `referencedLevel: 3`,
+  in a *separate field* from `numericValue`, so a barrage level can never be
+  summed or compared as if it were a number of points.
+- **Prose is never mined for an embedded number.** `" and Crit Rate by 3.0%"`
+  stays prose with `numericValue: null`. Extracting the `3.0` would invent a
+  magnitude the data does not assert.
+- **A number with trailing punctuation is prose.** Skill 10890 (*The Unyielding
+  Jintsuu*) has the literal token `"6.6%. "` — sentence punctuation bleeding
+  into the slot. Trimming it would be text surgery, so it is classified as prose
+  and reported as a mixed-kind parameter rather than silently coerced.
+
+`empty` is not defensive padding: **58 real tokens are empty strings**, in slots
+whose text only appears above a certain level.
+
+### Numeric representation
+
+**A percent is stored as written: `"12.5%"` → `12.5`, never `0.125`.** The `kind`
+carries the unit, so nothing is scaled and nothing is lost. `numericValue` is
+populated **only** for `percent` and `scalar`, and is `null` for every other kind
+— verified across all 38,260 tokens, with **zero parse failures**.
+
+### Coverage
+
+| Measure | Count |
+| --- | ---: |
+| Skills with parameters | 1,784 |
+| Parameter slots | 3,826 |
+| Level tokens | 38,260 |
+| — `percent` | 29,003 |
+| — `level-reference` | 7,710 |
+| — `scalar` | 1,261 |
+| — `prose` | 228 |
+| — `empty` | 58 |
+| Referenced slots | 3,771 |
+| Unreferenced slots (kept) | 55 |
+| Mixed-kind slots | 9 |
+| **Numeric parse failures** | **0** |
+
+### Mismatch handling
+
+Nothing is repaired and nothing disappears. Every irregularity becomes an
+explicit normalization warning on the skill record:
+
+| Warning | Count |
+| --- | ---: |
+| `value slot $N is not referenced by the description` | 55 |
+| `description references $N but the skill has no structured values` | 40 |
+| `parameter $N changes token kind across levels (empty, prose)` | 7 |
+| `parameter $N changes token kind across levels (percent, prose)` | 1 |
+| `parameter $N changes token kind across levels (percent, scalar)` | 1 |
+
+The audit's headline mismatch population is **unchanged and still measurable**:
+61 skills whose distinct-placeholder count disagrees with their slot count —
+30 that reference `$N` with no values at all, and 31 with fewer placeholders
+than slots. A further 16 skills carry values but reference no placeholder.
+No skill has *more* placeholders than slots.
+
+Only genuine structural corruption fails normalization; these known source
+irregularities warn and keep generating.
+
+### What this layer explicitly does not do
+
+It assigns no meaning. A parameter knows its index, its placeholder, whether the
+prose references it, and its raw token, kind and (where unambiguous) number at
+each level. It does **not** know which stat a value applies to, whom it targets,
+when it triggers, how long it lasts, or what role the ship plays. Those remain
+tier C, recoverable only from prose.
 
 ## Coverage by effect family
 
@@ -257,22 +381,22 @@ optimiser would actually want — *who* is buffed, *which* stat, *when* — is t
 
 ## Recommended first production slice
 
-Do **not** start with an effect model. Start with the part that is tier A and
-already exact, and make the tier-C boundary explicit rather than hidden:
+**Step 1 is done.** The magnitude table is normalized: `$N` → `values[N-1]` →
+per-level value, with strict token classification, `numericValue` only where
+unambiguous, and every irregularity surfaced as a warning rather than coerced.
+See [The normalized parameter layer](#the-normalized-parameter-layer).
 
-1. **Normalize the magnitude table.** Bind `$N` → `values[N-1]` → per-level
-   value, with the 61 mismatches recorded as explicit warnings rather than
-   silently coerced. Classify each token as `percent | scalar | levelRef | prose`
-   and refuse to treat `levelRef`/`prose` as a number. This is entirely tier
-   A/B, carries provenance, and is independently useful (it lets the UI show a
-   skill's real value at a chosen level).
-2. **Expose `type` as the coarse structured prior it is** — and label it as
-   coarse, not as a role.
-3. **Only then** consider a *conservative, high-precision* text extractor for a
-   narrow family (e.g. `stat-buff`: 1,098 skills, the largest and most
-   templated), gated behind an explicit `confidence` field and a
-   `source: "description-text"` provenance marker so it can never be mistaken
-   for structured data.
+Remaining, in order:
+
+2. **Expose `type` as the coarse structured prior it is** — offensive / support /
+   defensive / equip — and label it as coarse, never as a role.
+3. **A conservative, high-precision text extractor for ONE family.** Start with
+   `stat-buff` (1,098 skills, the largest and most templated). It must be gated
+   behind an explicit `confidence` field and a `source: "description-text"`
+   provenance marker, so it can never be mistaken for structured data. It should
+   bind an extracted stat to an existing `parameters[i]` by placeholder index —
+   the magnitude is already solved; only the *binding* is being inferred.
 
 Anything that claims a ship's *role* today would be inventing structure the data
-does not have. Scoring and synergy must wait for step 3 to prove itself.
+does not have. Scoring and synergy must wait for step 3 to prove itself, with
+measured precision, on a family this audit can count.

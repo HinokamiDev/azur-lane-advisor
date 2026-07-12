@@ -1,7 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
-import { Ship, Skill } from "../normalization/schemas.ts";
+import { Ship, Skill, type SkillTokenKind } from "../normalization/schemas.ts";
+import {
+  classifyToken,
+  numericValueOf,
+  placeholderIndices,
+} from "../normalization/skill-parameters.ts";
 import { MASTER_DIR_REL } from "../normalization/sync.ts";
 
 /**
@@ -64,22 +69,41 @@ export interface StructuredField {
 }
 
 /**
- * What a substituted value token actually looks like.
- *
- * `values` turns out NOT to be a clean magnitude table: alongside real numbers
- * it carries barrage level references ("Lv.3") and, in a long tail, raw PROSE
- * fragments ("and Crit Rate by $5%"). It is a substitution table for a text
- * template, not an effect table — which is exactly why magnitude alone cannot
- * be lifted into an effect model.
+ * Token counts, keyed by the CANONICAL classification from
+ * `src/normalization/skill-parameters.ts`. The audit deliberately reuses the
+ * production classifier rather than re-deriving one, so the report can never
+ * disagree with the data it describes.
  */
-export interface ValueShapeCounts {
-  readonly percent: number;
-  readonly seconds: number;
-  readonly plainNumber: number;
-  /** "Lv.3" — a reference to a barrage/skill level, not a magnitude. */
-  readonly levelRef: number;
-  /** Prose fragments and annotations embedded in the value slot. */
-  readonly prose: number;
+export type TokenKindCounts = Readonly<Record<SkillTokenKind, number>>;
+
+/** The normalized parameter layer: $N bound to values[N-1], per level. */
+export interface ParameterLayerCounts {
+  readonly skillsWithParameters: number;
+  readonly parameterSlots: number;
+  readonly levelTokens: number;
+  readonly tokenKinds: TokenKindCounts;
+  readonly referencedSlots: number;
+  readonly unreferencedSlots: number;
+  /** Slots whose token kind is not stable across levels. */
+  readonly mixedKindSlots: number;
+  /** Tokens of a numeric kind whose value failed to parse. Must be 0. */
+  readonly parseFailures: number;
+  /** Warning categories emitted by normalization, counted. */
+  readonly warningCategories: Readonly<Record<string, number>>;
+}
+
+/** Placeholder/value-slot disagreements, by category. */
+export interface MismatchCounts {
+  /** The audit's original measure: skills WITH placeholders whose count != slots. */
+  readonly skillsWithPlaceholderSlotMismatch: number;
+  readonly placeholdersButNoValues: number;
+  readonly fewerPlaceholdersThanSlots: number;
+  readonly morePlaceholdersThanSlots: number;
+  readonly valuesButNoPlaceholders: number;
+  /** Skills repeating a placeholder ($1 twice) — one parameter, not two. */
+  readonly skillsWithRepeatedPlaceholders: number;
+  /** Skills whose placeholder set skips an index ($1 and $3, no $2). */
+  readonly skillsWithNonContiguousPlaceholders: number;
 }
 
 export interface ParameterisationCounts {
@@ -93,7 +117,7 @@ export interface ParameterisationCounts {
   readonly valueSlotsMismatchMaxLevel: number;
   readonly skillsWithThreeOrMoreValueSlots: number;
   readonly maxValueSlotsOnOneSkill: number;
-  readonly valueShapes: ValueShapeCounts;
+  readonly tokenKinds: TokenKindCounts;
 }
 
 export interface VariantCounts {
@@ -132,6 +156,8 @@ export interface SkillAudit {
   readonly skillTypeDistribution: Readonly<Record<string, number>>;
   readonly structuredFields: readonly StructuredField[];
   readonly parameterisation: ParameterisationCounts;
+  readonly parameterLayer: ParameterLayerCounts;
+  readonly mismatches: MismatchCounts;
   readonly variants: VariantCounts;
   readonly specialForms: SpecialFormCounts;
   readonly textSignals: readonly TextSignal[];
@@ -315,21 +341,9 @@ function readMaster<T>(projectRoot: string, file: string, schema: z.ZodType<T>):
   return result.data;
 }
 
-/** Distinct `$N` placeholders in a description. */
+/** Distinct `$N` placeholders in a description. Delegates to the production binder. */
 export function placeholderCount(description: string): number {
-  const found = description.match(/\$\d+/g);
-  return found === null ? 0 : new Set(found).size;
-}
-
-/** Shape of one substituted value token, e.g. "12.0%" / "3.5s" / "40" / "Lv.3". */
-export function valueShape(token: string): keyof ValueShapeCounts {
-  const t = token.trim();
-  if (/^[+-]?[\d.]+%$/.test(t)) return "percent";
-  if (/^[+-]?[\d.]+s$/.test(t)) return "seconds";
-  if (/^[+-]?[\d.]+$/.test(t)) return "plainNumber";
-  if (/^Lv\.?\s?\d+$/i.test(t)) return "levelRef";
-  // Anything else is prose that happens to sit in a value slot.
-  return "prose";
+  return placeholderIndices(description).length;
 }
 
 export function auditSkills(projectRoot: string): SkillAudit {
@@ -387,12 +401,12 @@ export function auditSkills(projectRoot: string): SkillAudit {
   let valueSlotsMismatchMaxLevel = 0;
   let skillsWithThreeOrMoreValueSlots = 0;
   let maxValueSlotsOnOneSkill = 0;
-  const shapes: Record<keyof ValueShapeCounts, number> = {
+  const shapes: Record<SkillTokenKind, number> = {
     percent: 0,
-    seconds: 0,
-    plainNumber: 0,
-    levelRef: 0,
+    scalar: 0,
+    "level-reference": 0,
     prose: 0,
+    empty: 0,
   };
 
   for (const s of skills) {
@@ -407,7 +421,7 @@ export function auditSkills(projectRoot: string): SkillAudit {
       else valueSlotsMismatchMaxLevel += 1;
 
       for (const slot of s.values) {
-        for (const token of slot) shapes[valueShape(token)] += 1;
+        for (const token of slot) shapes[classifyToken(token)] += 1;
       }
     }
 
@@ -428,7 +442,7 @@ export function auditSkills(projectRoot: string): SkillAudit {
     valueSlotsMismatchMaxLevel,
     skillsWithThreeOrMoreValueSlots,
     maxValueSlotsOnOneSkill,
-    valueShapes: shapes,
+    tokenKinds: shapes,
   };
 
   // ---- variants: do skills share a template identity? ----
@@ -564,12 +578,107 @@ export function auditSkills(projectRoot: string): SkillAudit {
     statTokens[token] = shipSkills.filter((s) => re.test(s.description)).length;
   }
 
+  // ---- the normalized parameter layer ----
+  const tokenKinds: Record<SkillTokenKind, number> = {
+    percent: 0,
+    scalar: 0,
+    "level-reference": 0,
+    prose: 0,
+    empty: 0,
+  };
+  let parameterSlots = 0;
+  let levelTokens = 0;
+  let referencedSlots = 0;
+  let unreferencedSlots = 0;
+  let mixedKindSlots = 0;
+  let parseFailures = 0;
+  const warningCategories: Record<string, number> = {};
+
+  for (const skill of skills) {
+    for (const parameter of skill.parameters) {
+      parameterSlots += 1;
+      if (parameter.referenced) referencedSlots += 1;
+      else unreferencedSlots += 1;
+
+      const kinds = new Set<SkillTokenKind>();
+      for (const level of parameter.levels) {
+        levelTokens += 1;
+        tokenKinds[level.kind] += 1;
+        kinds.add(level.kind);
+        // A numeric kind that produced no number would be a silent data loss.
+        if (
+          (level.kind === "percent" || level.kind === "scalar") &&
+          level.numericValue === null
+        ) {
+          parseFailures += 1;
+        }
+      }
+      if (kinds.size > 1) mixedKindSlots += 1;
+    }
+    for (const warning of skill.warnings) {
+      // Collapse the variable parts so categories aggregate.
+      const key = warning.replace(/\$\d+/g, "$N").replace(/\d+/g, "N");
+      warningCategories[key] = (warningCategories[key] ?? 0) + 1;
+    }
+  }
+
+  const parameterLayer: ParameterLayerCounts = {
+    skillsWithParameters: skills.filter((s) => s.parameters.length > 0).length,
+    parameterSlots,
+    levelTokens,
+    tokenKinds,
+    referencedSlots,
+    unreferencedSlots,
+    mixedKindSlots,
+    parseFailures,
+    warningCategories,
+  };
+
+  // ---- placeholder / slot mismatches, by category ----
+  let placeholdersButNoValues = 0;
+  let fewerPlaceholdersThanSlots = 0;
+  let morePlaceholdersThanSlots = 0;
+  let valuesButNoPlaceholders = 0;
+  let skillsWithRepeatedPlaceholders = 0;
+  let skillsWithNonContiguousPlaceholders = 0;
+
+  for (const skill of skills) {
+    const indices = placeholderIndices(skill.description);
+    const slots = skill.values.length;
+
+    const raw = skill.description.match(/\$\d+/g) ?? [];
+    if (raw.length > indices.length) skillsWithRepeatedPlaceholders += 1;
+    // A set that skips an index: $1 and $3 with no $2.
+    if (indices.length > 0 && indices[indices.length - 1] !== indices.length) {
+      skillsWithNonContiguousPlaceholders += 1;
+    }
+
+    if (indices.length === slots) continue;
+    if (slots === 0) placeholdersButNoValues += 1;
+    else if (indices.length === 0) valuesButNoPlaceholders += 1;
+    else if (indices.length < slots) fewerPlaceholdersThanSlots += 1;
+    else morePlaceholdersThanSlots += 1;
+  }
+
+  const mismatches: MismatchCounts = {
+    // The audit's original headline measure, kept comparable across commits.
+    skillsWithPlaceholderSlotMismatch: parameterisation.placeholdersMismatchValueSlots,
+    placeholdersButNoValues,
+    fewerPlaceholdersThanSlots,
+    morePlaceholdersThanSlots,
+    valuesButNoPlaceholders,
+    skillsWithRepeatedPlaceholders,
+    skillsWithNonContiguousPlaceholders,
+  };
+
   return {
     sources: inspectSources(projectRoot),
     counts,
     skillTypeDistribution,
     structuredFields,
     parameterisation,
+    parameterLayer,
+    mismatches,
     variants,
     specialForms,
     textSignals,
@@ -580,6 +689,12 @@ export function auditSkills(projectRoot: string): SkillAudit {
 /* ---------------------------------------------------------------------------
  * Reporting.
  * ------------------------------------------------------------------------- */
+
+function formatKinds(kinds: TokenKindCounts): string {
+  return (Object.entries(kinds) as [SkillTokenKind, number][])
+    .map(([k, n]) => `${k}=${n}`)
+    .join("  ");
+}
 
 export function formatAudit(audit: SkillAudit): string {
   const out: string[] = [];
@@ -637,8 +752,39 @@ export function formatAudit(audit: SkillAudit): string {
   line(`  skills with >= 3 value slots            ${p.skillsWithThreeOrMoreValueSlots}`);
   line(`  most value slots on one skill           ${p.maxValueSlotsOnOneSkill}`);
   line(
-    `  value token shapes                      pct=${p.valueShapes.percent} sec=${p.valueShapes.seconds} num=${p.valueShapes.plainNumber} levelRef=${p.valueShapes.levelRef} prose=${p.valueShapes.prose}`,
+    `  value token kinds                       ${formatKinds(p.tokenKinds)}`,
   );
+  line();
+
+  const pl = audit.parameterLayer;
+  line("Normalized parameter layer — $N bound to values[N-1] (NOT effect extraction)");
+  line(`  skills with parameters         ${pl.skillsWithParameters}`);
+  line(`  parameter slots                ${pl.parameterSlots}`);
+  line(`  level tokens                   ${pl.levelTokens}`);
+  line(`  token kinds                    ${formatKinds(pl.tokenKinds)}`);
+  line(`  referenced slots               ${pl.referencedSlots}`);
+  line(`  unreferenced slots (kept)      ${pl.unreferencedSlots}`);
+  line(`  mixed-kind slots               ${pl.mixedKindSlots}`);
+  line(`  numeric parse failures         ${pl.parseFailures}`);
+  line();
+
+  line("Normalization warnings, by category");
+  for (const [category, n] of Object.entries(pl.warningCategories).sort(
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+  )) {
+    line(`  ${String(n).padStart(5)}  ${category}`);
+  }
+  line();
+
+  const m = audit.mismatches;
+  line("Placeholder / value-slot mismatches");
+  line(`  skills with a placeholder/slot mismatch  ${m.skillsWithPlaceholderSlotMismatch}`);
+  line(`    ...references $N but has NO values     ${m.placeholdersButNoValues}`);
+  line(`    ...fewer placeholders than slots       ${m.fewerPlaceholdersThanSlots}`);
+  line(`    ...more placeholders than slots        ${m.morePlaceholdersThanSlots}`);
+  line(`  values but no placeholders               ${m.valuesButNoPlaceholders}`);
+  line(`  skills repeating a placeholder           ${m.skillsWithRepeatedPlaceholders}`);
+  line(`  skills with non-contiguous placeholders  ${m.skillsWithNonContiguousPlaceholders}`);
   line();
 
   const v = audit.variants;
@@ -671,7 +817,9 @@ export function formatAudit(audit: SkillAudit): string {
   line();
 
   line("Bottom line: no local source carries structured skill EFFECTS.");
-  line("`values` gives magnitudes per level; what they mean is prose only.");
+  line("The parameter layer binds VALUES to PLACEHOLDERS and classifies tokens.");
+  line("It does NOT identify effects, stats, targets, triggers or roles — those");
+  line("exist only in the localized prose.");
 
   return out.join("\n");
 }

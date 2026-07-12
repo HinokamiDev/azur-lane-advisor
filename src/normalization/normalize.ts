@@ -14,6 +14,7 @@ import {
   resolveCatalog,
 } from "./catalogs.ts";
 import type { LoadedSources, MrLarShip, RawEnShipDataByType } from "./loaders.ts";
+import { buildSkillParameters } from "./skill-parameters.ts";
 import type {
   Augment,
   Equipment,
@@ -839,6 +840,17 @@ export function normalizeSkills(
       );
     }
 
+    const values = Array.isArray(sk.values) ? sk.values : [];
+    // Bind $N -> values[N-1] and classify every token. Structural irregularities
+    // become warnings; nothing is repaired and no meaning is inferred.
+    const bound = buildSkillParameters(sk.description, values, sk.max);
+    if (bound.parameters.length > 0) {
+      add("parameters", {
+        ...prov("mrlar-azur-lane-data", MRLAR_SKILLS_PATH, canonicalId, mrlar.commit),
+        transformation: "description $N placeholders bound to values[] slots, tokens classified",
+      });
+    }
+
     const record: Skill = {
       id: canonicalId,
       sourceIds,
@@ -847,11 +859,12 @@ export function normalizeSkills(
       opsiDescription: sk.opsi_description,
       type: resolveCatalog(SKILL_TYPES, sk.type),
       maxLevel: sk.max,
-      values: Array.isArray(sk.values) ? sk.values : [],
+      values,
       opsiValues: Array.isArray(sk.opsi_values) ? sk.opsi_values : null,
+      parameters: bound.parameters,
       iconRef: sk.icon ?? null,
       provenance,
-      warnings: [],
+      warnings: bound.warnings,
     };
 
     skills.push(record);
@@ -885,9 +898,15 @@ export function normalizeSkills(
       maxLevel: rsk.max_level,
       values: [],
       opsiValues: null,
+      // No structured values reach this pass, so there is nothing to bind. A
+      // description that still references $N is surfaced as a warning.
+      parameters: [],
       iconRef: null,
       provenance,
-      warnings: ["backfilled from raw EN — not present in MrLar"],
+      warnings: [
+        "backfilled from raw EN — not present in MrLar",
+        ...buildSkillParameters(rsk.desc, [], rsk.max_level).warnings,
+      ],
     });
   }
 
@@ -915,9 +934,13 @@ export function normalizeSkills(
         maxLevel: fsk.max_level ?? 0,
         values: [],
         opsiValues: null,
+        parameters: [],
         iconRef: null,
         provenance,
-        warnings: ["backfilled from Fernando — not present in MrLar or raw EN"],
+        warnings: [
+          "backfilled from Fernando — not present in MrLar or raw EN",
+          ...buildSkillParameters(fsk.desc ?? "", [], fsk.max_level ?? 0).warnings,
+        ],
       });
       void ferKey;
     }
