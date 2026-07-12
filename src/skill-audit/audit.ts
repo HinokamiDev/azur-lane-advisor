@@ -17,6 +17,7 @@ import {
 import {
   buildSkillEffectLedger,
   DEFERRED_FAMILIES,
+  PRE_ALIAS_BASELINE,
   SELF_EFFECT_BASELINE,
 } from "../normalization/skill-effect-ledger.ts";
 import { MASTER_DIR_REL } from "../normalization/sync.ts";
@@ -183,6 +184,30 @@ export interface CoverageLedgerCounts {
   readonly selfEffectBaseline: number;
   readonly selfEffects: number;
   readonly selfRegressed: boolean;
+
+  /* -- self-reference aliases: `this boat's`, `this unit's` -- */
+  readonly aliasClausesByPhrase: Readonly<Record<string, number>>;
+  readonly aliasCandidateClauses: number;
+  readonly aliasAcceptedClauses: number;
+  readonly aliasDeferredClauses: number;
+  readonly aliasUnclassifiedClauses: number;
+  readonly aliasAcceptedEffects: number;
+  readonly aliasDuplicateSuppressed: number;
+  readonly aliasDeferredByFamily: Readonly<Record<string, number>>;
+  readonly aliasAcceptedExamples: readonly string[];
+  readonly aliasDeferredExamples: readonly string[];
+  /** The self count is `baseline + alias effects` — exactly, or this is false. */
+  readonly selfDeltaExplainedByAliases: boolean;
+
+  /* -- before / after, so the move is auditable rather than asserted -- */
+  readonly preAliasSelfEffects: number;
+  readonly preAliasDeferredKnown: number;
+  readonly preAliasAcceptedClauses: number;
+  readonly preAliasUnclassified: number;
+  /** Group targets must be untouched by a self-grammar change. */
+  readonly fleetAllEffects: number;
+  readonly fleetHullEffects: number;
+  readonly fleetTargetsUnchanged: boolean;
 
   /* -- proof: no candidate phrase silently disappeared -- */
   /** Spans found by the universal scanner, independent of the extractor. */
@@ -417,7 +442,21 @@ function FACTION_PATTERN(): RegExp {
 }
 
 /** The self phrases the grammar accepts. Used to audit pronoun safety. */
-const SELF_PHRASES = ["this ship's", "this ship\u2019s", "own"] as const;
+/**
+ * Every marker that licenses a self effect, aliases included.
+ *
+ * Order matters: the aliases are listed BEFORE bare `own`, so an alias clause is
+ * attributed to the alias rather than to the fallback.
+ */
+const SELF_PHRASES = [
+  "this ship's",
+  "this ship\u2019s",
+  "this boat's",
+  "this boat\u2019s",
+  "this unit's",
+  "this unit\u2019s",
+  "own",
+] as const;
 
 /** Canonical stat tokens, as they appear in the prose. */
 const STAT_TOKENS = ["FP", "TRP", "AVI", "RLD", "AA", "EVA", "ACC", "HP", "ASW", "SPD"] as const;
@@ -919,6 +958,9 @@ export function auditSkills(projectRoot: string): SkillAudit {
     .map((e) => `[${e.skillId}] ${e.evidence}`);
 
   const selfEffects = ledger.acceptedEffectsByTargetKind["self"] ?? 0;
+  const fleetAllEffects = ledger.acceptedEffectsByTargetKind["fleet-all"] ?? 0;
+  const fleetHullEffects = ledger.acceptedEffectsByTargetKind["fleet-hull"] ?? 0;
+  const alias = ledger.selfAlias;
 
   const coverageLedger: CoverageLedgerCounts = {
     candidateClauses: ledger.totals.candidateClauses,
@@ -935,6 +977,32 @@ export function auditSkills(projectRoot: string): SkillAudit {
     selfEffectBaseline: SELF_EFFECT_BASELINE,
     selfEffects,
     selfRegressed: selfEffects < SELF_EFFECT_BASELINE,
+
+    aliasClausesByPhrase: alias.clausesByPhrase,
+    aliasCandidateClauses: alias.candidateClauses,
+    aliasAcceptedClauses: alias.acceptedClauses,
+    aliasDeferredClauses: alias.deferredClauses,
+    aliasUnclassifiedClauses: alias.unclassifiedClauses,
+    aliasAcceptedEffects: alias.acceptedEffects,
+    aliasDuplicateSuppressed: alias.duplicateSuppressed,
+    aliasDeferredByFamily: alias.deferredByFamily,
+    aliasAcceptedExamples: alias.acceptedExamples,
+    aliasDeferredExamples: alias.deferredExamples,
+    // The whole point: the self count grew by the alias effects and by NOTHING
+    // else. If some unrelated change also moved it, this goes false.
+    selfDeltaExplainedByAliases:
+      selfEffects === PRE_ALIAS_BASELINE.selfEffects + alias.acceptedEffects,
+
+    preAliasSelfEffects: PRE_ALIAS_BASELINE.selfEffects,
+    preAliasDeferredKnown: PRE_ALIAS_BASELINE.deferredKnown,
+    preAliasAcceptedClauses: PRE_ALIAS_BASELINE.acceptedClauses,
+    preAliasUnclassified: PRE_ALIAS_BASELINE.unclassified,
+    fleetAllEffects,
+    fleetHullEffects,
+    fleetTargetsUnchanged:
+      fleetAllEffects === PRE_ALIAS_BASELINE.fleetAllEffects &&
+      fleetHullEffects === PRE_ALIAS_BASELINE.fleetHullEffects,
+
     scannedCandidateSpans,
     ledgerEntries: ledger.entries.length,
     everySpanAccountedFor: scannedCandidateSpans === ledger.entries.length,
@@ -1250,16 +1318,58 @@ export function formatAudit(audit: SkillAudit): string {
   line(`  reconciles                     ${ok(cl.reconciles)}`);
   line();
 
-  line("  -- 5. PROOF: self coverage did not regress --");
+  line("  -- 5. SELF-REFERENCE ALIASES (`this boat's`, `this unit's`) --");
+  line("  An alias is EXTRA SELF GRAMMAR AND NOTHING ELSE. It adds no target");
+  line("  family: every effect below is target { kind: \"self\" }, identical in");
+  line("  shape to a `this ship's` effect. No new target kind exists.");
+  line();
+  line("  candidate alias clauses, by phrase");
+  for (const [phrase, n] of Object.entries(cl.aliasClausesByPhrase)) {
+    line(`    ${phrase.padEnd(26)} ${String(n).padStart(5)}`);
+  }
+  line(`  candidate alias clauses        ${cl.aliasCandidateClauses}`);
+  line(`    accepted                     ${cl.aliasAcceptedClauses}`);
+  line(`    deferred-known               ${cl.aliasDeferredClauses}`);
+  line(`    unclassified                 ${cl.aliasUnclassifiedClauses}`);
+  line(`  accepted alias EFFECTS         ${cl.aliasAcceptedEffects}`);
+  line(`  alias duplicates suppressed    ${cl.aliasDuplicateSuppressed}`);
+  line();
+  line("  alias clauses NOT accepted, by blocker (the recipient is fine — the");
+  line("  quantity or the binding is what stops them)");
+  for (const [family, n] of Object.entries(cl.aliasDeferredByFamily)) {
+    line(`    ${family.padEnd(26)} ${String(n).padStart(5)}`);
+  }
+  line();
+  line("  accepted examples");
+  for (const example of cl.aliasAcceptedExamples) line(`    ${example}`);
+  line("  deferred examples");
+  for (const example of cl.aliasDeferredExamples) line(`    ${example}`);
+  line();
+
+  line("  -- 6. PROOF: self grew ONLY by the aliases, and groups did not move --");
   line(`  self effects, pinned baseline  ${cl.selfEffectBaseline}`);
   line(`  self effects, now              ${cl.selfEffects}`);
   line(`  no regression                  ${ok(!cl.selfRegressed)}`);
-  line("  The baseline is the measured self count from before group targets");
-  line("  existed. Self and group buffs are extracted by the same code, so");
-  line("  widening one can narrow the other; this is the tripwire.");
+  line(
+    `  delta                          ${cl.selfEffects - cl.preAliasSelfEffects} = ${cl.aliasAcceptedEffects} alias effects`,
+  );
+  line(`  delta explained by aliases     ${ok(cl.selfDeltaExplainedByAliases)}`);
+  line("  A self count that moved for any OTHER reason is not a coverage win —");
+  line("  it is an unnoticed bug. This line is what tells the two apart.");
+  line();
+  line("  group targets must be untouched by a self-grammar change");
+  line(`    fleet-all   ${String(cl.fleetAllEffects).padStart(4)}  (was ${PRE_ALIAS_BASELINE.fleetAllEffects})`);
+  line(`    fleet-hull  ${String(cl.fleetHullEffects).padStart(4)}  (was ${PRE_ALIAS_BASELINE.fleetHullEffects})`);
+  line(`  unchanged                      ${ok(cl.fleetTargetsUnchanged)}`);
+  line();
+  line("  before -> after (this task)");
+  line(`    accepted clauses      ${String(cl.preAliasAcceptedClauses).padStart(5)} -> ${cl.accepted}`);
+  line(`    deferred-known        ${String(cl.preAliasDeferredKnown).padStart(5)} -> ${cl.deferredKnown}`);
+  line(`    unclassified          ${String(cl.preAliasUnclassified).padStart(5)} -> ${cl.unclassified}`);
+  line(`    self effects          ${String(cl.preAliasSelfEffects).padStart(5)} -> ${cl.selfEffects}`);
   line();
 
-  line("  -- 6. PROOF: no candidate phrase silently disappears --");
+  line("  -- 7. PROOF: no candidate phrase silently disappears --");
   line(`  spans found by the scanner     ${cl.scannedCandidateSpans}`);
   line(`  clauses in the ledger          ${cl.ledgerEntries}`);
   line(`  every span accounted for       ${ok(cl.everySpanAccountedFor)}`);

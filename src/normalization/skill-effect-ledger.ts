@@ -2,6 +2,7 @@ import type { Ship, Skill } from "./schemas.ts";
 import {
   ambiguousHullCollectives,
   extractStatBuffs,
+  isSelfAliasPhrase,
   isVagueTerm,
   mentionsEnemy,
   mentionsFaction,
@@ -9,6 +10,7 @@ import {
   mentionsRandomOrNearbyAlly,
   mentionsShipClass,
   stripRecipientQualifiers,
+  unsupportedSelfAliasNoun,
   hullVocabulary,
   type CandidateClause,
   type ClauseShape,
@@ -81,6 +83,25 @@ import {
  */
 export const SELF_EFFECT_BASELINE = 1319;
 
+/**
+ * The ledger as it stood at commit b0a6512, BEFORE the self-reference aliases
+ * (`this boat's`, `this unit's`) were accepted as self grammar.
+ *
+ * Pinned so the alias work can be shown to have moved ONLY what it claims to
+ * move. `fleetAllEffects` and `fleetHullEffects` are in here for exactly that
+ * reason: recognizing a new self marker must not perturb a group target, and
+ * asserting it is cheaper than discovering otherwise later.
+ */
+export const PRE_ALIAS_BASELINE = {
+  selfEffects: 1319,
+  fleetAllEffects: 17,
+  fleetHullEffects: 34,
+  acceptedClauses: 891,
+  deferredKnown: 897,
+  unclassified: 90,
+  candidateClauses: 1878,
+} as const;
+
 export type LedgerDisposition = "accepted" | "deferred-known" | "unclassified";
 
 /**
@@ -103,7 +124,7 @@ export type DeferredFamily =
   | "ambiguous-hull-collective"
   | "ship-class"
   | "named-ship"
-  | "self-alias"
+  | "unsupported-self-alias"
   | "anaphoric-pronoun"
   | "unspecified-fleet"
   /* -- effects that are not stat buffs -- */
@@ -198,19 +219,19 @@ export const DEFERRED_FAMILIES: Readonly<Record<DeferredFamily, FamilyDefinition
     recommendedExtractor:
       "named-ship target extractor: resolve the name against the normalized ship-name catalog; recipient = that ship, if present in the fleet.",
   },
-  "self-alias": {
+  "unsupported-self-alias": {
     kind: "recipient",
-    namesTarget: true,
-    why: "A self possessive the marker vocabulary does not yet carry — 'this boat's' (submarines), 'this unit's'. The recipient IS the ship; only the wording is unmodelled.",
+    namesTarget: false,
+    why: "A 'this <noun>'s' possessive whose noun is NOT a proven self reference — e.g. 'this barrage's torpedoes'. The demonstrative looks self-referential, but the noun is not the ship, and a barrage or a summon is not the caster.",
     recommendedExtractor:
-      "extend the self-marker vocabulary to 'this boat's' / 'this unit's'. This is the cheapest available coverage win and would GROW the accepted self set — which is exactly why it is deferred rather than slipped in unmeasured.",
+      "NONE, deliberately. This is the guard that keeps the alias vocabulary honest: a noun earns its way in only by proof (hull evidence, or pronoun coreference in the prose), never by resembling the ones already accepted. If a future sync introduces 'this vessel's', it surfaces HERE by name — instead of dissolving into `unclassified` — and can then be proven or refused on its own evidence.",
   },
   "anaphoric-pronoun": {
     kind: "recipient",
     namesTarget: false,
-    why: "The recipient is a pronoun — 'her FP', 'its DMG', 'that ship's FP'. Its antecedent is a sentence away and is often a summon, not the ship.",
+    why: "The recipient is a pronoun or a pointing demonstrative — 'her FP', 'its DMG', 'that ship's FP', 'that boat's TRP', 'those ship's FP'. Its antecedent is elsewhere in the sentence and is provably somebody ELSE: a fleet member (151580), an ally readying a salvo (106430), the OTHER ships in the fleet (1090480), or a summon.",
     recommendedExtractor:
-      "antecedent resolution. A phrase-level extractor cannot do this safely; every occurrence must be resolved against the sentence, or left deferred forever.",
+      "antecedent resolution. A phrase-level extractor cannot do this safely; every occurrence must be resolved against the sentence, or left deferred forever. NOTE: 'this X's' is NOT in this family — the demonstrative 'this' points at the skill owner, and the proven nouns (ship / boat / unit) are extracted as self.",
   },
   "unspecified-fleet": {
     kind: "recipient",
@@ -408,6 +429,14 @@ export interface LedgerEntry {
   readonly recommendedExtractor: string | null;
   /** Effects emitted. Non-zero only for accepted clauses. */
   readonly emitted: number;
+  /**
+   * The self-reference ALIAS this clause used — `this boat's` / `this unit's` —
+   * or null for the original `this ship's` / `own` and for every non-self clause.
+   *
+   * Kept so the self-effect delta can be attributed to aliases exactly, rather
+   * than inferred from the fact that a number went up.
+   */
+  readonly selfAliasPhrase: string | null;
 }
 
 /**
@@ -453,7 +482,9 @@ function blockersFor(clause: CandidateClause, vocab: ShipVocabulary): DeferredFa
       found.add("ship-class");
     }
     if (containsVocabulary(audience, vocab.names, vocab.maxWords)) found.add("named-ship");
-    if (/\bthis (boat|unit|submarine)['’]s\b/i.test(recipient)) found.add("self-alias");
+    // A "this <noun>'s" whose noun is not a PROVEN self reference. The proven
+    // ones never reach here: they resolve to a self target upstream.
+    if (unsupportedSelfAliasNoun(recipient) !== null) found.add("unsupported-self-alias");
     if (/\b(her|his|its|their|that|those|these|the target|said)\b/i.test(recipient)) {
       found.add("anaphoric-pronoun");
     }
@@ -507,6 +538,12 @@ export function classifyClause(
   const statBuff: "stat-buff" | null =
     clause.stats !== null && clause.stats.length > 0 ? "stat-buff" : null;
 
+  // The self marker the clause actually used, when it was one of the aliases.
+  const selfAliasPhrase =
+    clause.targetKind === "self" && isSelfAliasPhrase(clause.targetPhrase)
+      ? clause.targetPhrase.trim().toLowerCase().replace(/’/g, "'")
+      : null;
+
   if (clause.accepted) {
     return {
       skillId,
@@ -521,6 +558,7 @@ export function classifyClause(
       rejectionReason: null,
       recommendedExtractor: null,
       emitted: clause.emitted,
+      selfAliasPhrase,
     };
   }
 
@@ -546,6 +584,7 @@ export function classifyClause(
     rejectionReason: clause.reason,
     recommendedExtractor: primary === null ? null : DEFERRED_FAMILIES[primary].recommendedExtractor,
     emitted: 0,
+    selfAliasPhrase,
   };
 }
 
@@ -565,12 +604,39 @@ export interface LedgerTotals {
   readonly duplicateSuppressed: number;
 }
 
+/**
+ * Self-reference ALIAS accounting.
+ *
+ * Every clause that used `this boat's` or `this unit's` — the two markers proven
+ * to name the skill owner — and what became of it. This exists so the growth in
+ * the self-effect count can be ATTRIBUTED rather than merely observed: a number
+ * that went up for an unexplained reason is not a coverage win, it is a bug that
+ * has not been caught yet.
+ */
+export interface SelfAliasCounts {
+  /** Candidate clauses using a proven alias, by phrase. */
+  readonly clausesByPhrase: Readonly<Record<string, number>>;
+  readonly candidateClauses: number;
+  readonly acceptedClauses: number;
+  readonly deferredClauses: number;
+  readonly unclassifiedClauses: number;
+  /** Effects emitted by alias clauses — the entire self-count delta. */
+  readonly acceptedEffects: number;
+  /** Alias clauses that were accepted but emitted nothing (already-seen effect). */
+  readonly duplicateSuppressed: number;
+  /** Alias clauses NOT accepted, by the blocker that stopped them. */
+  readonly deferredByFamily: Readonly<Record<string, number>>;
+  readonly acceptedExamples: readonly string[];
+  readonly deferredExamples: readonly string[];
+}
+
 export interface SkillEffectLedger {
   readonly totals: LedgerTotals;
   readonly acceptedEffectsByTargetKind: Readonly<Record<string, number>>;
   readonly acceptedClausesByShape: Readonly<Record<string, number>>;
   readonly deferredByFamily: Readonly<Record<string, number>>;
   readonly deferredByTargetFamily: Readonly<Record<string, number>>;
+  readonly selfAlias: SelfAliasCounts;
   /** Every candidate clause in the corpus, accepted or not. Nothing is dropped. */
   readonly entries: readonly LedgerEntry[];
 }
@@ -612,6 +678,23 @@ export function buildSkillEffectLedger(
     for (let i = 0; i < entry.emitted; i += 1) effectTargets.push(entry.targetFamily ?? "(none)");
   }
 
+  const alias = entries.filter((e) => e.selfAliasPhrase !== null);
+  const aliasAccepted = alias.filter((e) => e.disposition === "accepted");
+  const aliasDeferred = alias.filter((e) => e.disposition === "deferred-known");
+
+  const selfAlias: SelfAliasCounts = {
+    clausesByPhrase: countBy(alias.map((e) => e.selfAliasPhrase)),
+    candidateClauses: alias.length,
+    acceptedClauses: aliasAccepted.length,
+    deferredClauses: aliasDeferred.length,
+    unclassifiedClauses: alias.filter((e) => e.disposition === "unclassified").length,
+    acceptedEffects: aliasAccepted.reduce((n, e) => n + e.emitted, 0),
+    duplicateSuppressed: aliasAccepted.filter((e) => e.emitted === 0).length,
+    deferredByFamily: countBy(aliasDeferred.map((e) => e.deferredFamily)),
+    acceptedExamples: aliasAccepted.slice(0, 4).map((e) => `[${e.skillId}] ${e.evidence}`),
+    deferredExamples: aliasDeferred.slice(0, 4).map((e) => `[${e.skillId}] ${e.evidence}`),
+  };
+
   return {
     totals: {
       candidateClauses: entries.length,
@@ -627,6 +710,7 @@ export function buildSkillEffectLedger(
     acceptedClausesByShape: countBy(accepted.map((e) => e.shape)),
     deferredByFamily: countBy(deferred.map((e) => e.deferredFamily)),
     deferredByTargetFamily: countBy(deferred.map((e) => e.targetFamily)),
+    selfAlias,
     entries,
   };
 }

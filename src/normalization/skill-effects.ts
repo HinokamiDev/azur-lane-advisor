@@ -250,15 +250,70 @@ export function flattenAnnotations(description: string): string {
  * refuses to take on, so the pattern is rejected as `target-ambiguous` instead.
  * Accepting it costs nothing: it produced ZERO accepted effects.
  *
- * `this boat's` and `this unit's` are also absent, and that IS a real coverage
- * gap: both are submarine / special-hull self possessives. They are deferred by
- * the ledger under `self-alias`, not forgotten. Adding them would grow the
- * accepted set, which this task deliberately does not do.
- *
  * Bare `own` is kept: it is elliptical for "this ship's own" and no non-ship
  * subject precedes it anywhere in the corpus.
  */
-const SELF_MARKER = /^(?:this ship's|this ship’s|own)\s+/i;
+
+/**
+ * Nouns which, behind the demonstrative `this`, denote THE SKILL OWNER.
+ *
+ * The demonstrative is load-bearing and is half the rule. `this X's` points at
+ * the ship the sentence is about; `that X's` / `those X's` point at somebody
+ * ELSE the sentence just mentioned. The corpus settles this outright:
+ *
+ *   151580  "increases your SSs' and SSVs' Crit Rate by $1; if the SS or SSV is
+ *            from the Sakura Empire, also increases THAT BOAT'S TRP by $2"
+ *                                        -> a fleet member, NOT the caster
+ *   106430  "When a ship in your Main Fleet readies a Salvo: increases
+ *            THAT SHIP'S DMG dealt by $1"          -> an ally, NOT the caster
+ *   1090480 "If there are OTHER Iron Blood ships in the same fleet: increases
+ *            THOSE SHIP'S FP ... by $7"            -> other ships
+ *
+ * So the noun alone is never enough: `boat's` is only self when it is `this
+ * boat's`. Each accepted noun below is proven, not assumed:
+ *
+ *   ship  the original marker.
+ *   boat  a submarine. All 64 skills using `this boat's` are carried ONLY by
+ *         SS (55) and SSV (3) hulls — no other hull says it — and the prose
+ *         corefers it with `her`: "increases this boat's torpedo DMG dealt by
+ *         $1 and increases HER DMG dealt against CVs" (1011390). 1012470 even
+ *         says "if there are any OTHER Gato-class submarines in the same
+ *         fleet", which only parses if this boat is one of them.
+ *   unit  the Date A Live collaboration ships (115xxx). The prose corefers it
+ *         with `her` — "Every 2 times THIS UNIT fires HER Main Guns" (115010),
+ *         "when THIS UNIT takes DMG that would incapacitate HER" (115060) —
+ *         and every summon in those skills is named outright (Camael, Megiddo,
+ *         Zadkiel, Metatron), never called "this unit".
+ *
+ * Nouns are matched EXACTLY against this list, never by shape. `this barrage's`
+ * uses the same demonstrative and is not the ship; it is deferred by the ledger
+ * as `unsupported-self-alias` rather than swept in. A noun that is not proven
+ * here is not a self reference — including plausible-sounding ones (`vessel`,
+ * `submarine`, `shipgirl`, `character`), none of which occur in the corpus at
+ * all and none of which are guessed at.
+ */
+export const SELF_ALIAS_NOUNS: readonly string[] = ["ship", "boat", "unit"];
+
+const SELF_MARKER = /^(?:this\s+(?:ship|boat|unit)['’]s|own)\s+/i;
+
+/** The self markers added beyond the original `this ship's` / `own`. */
+export function isSelfAliasPhrase(phrase: string): boolean {
+  return /^this\s+(?:boat|unit)['’]s$/i.test(phrase.trim());
+}
+
+/**
+ * A `this <noun>'s` possessive whose noun is NOT a proven self reference.
+ *
+ * Returns the offending noun, so the ledger can name it. This is the guard that
+ * keeps a future sync honest: if upstream starts writing "this vessel's", it
+ * surfaces here by name instead of dissolving into `unclassified`.
+ */
+export function unsupportedSelfAliasNoun(phrase: string): string | null {
+  const match = /\bthis\s+([a-z-]+)['’]s\b/i.exec(phrase);
+  if (match === null) return null;
+  const noun = match[1]!.toLowerCase();
+  return SELF_ALIAS_NOUNS.includes(noun) ? null : noun;
+}
 
 /**
  * Markers that state the subject is someone ELSE. Used only to explain a

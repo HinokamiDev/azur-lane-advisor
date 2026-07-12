@@ -439,40 +439,150 @@ $2"` is **1 clause** and **3 bindings**.
 | CLAUSE unit — one `increase … by $N` span | Count |
 | --- | ---: |
 | Candidate clauses | 1,878 |
-| — accepted | 891 |
-| — rejected | 987 |
+| — accepted | 922 |
+| — rejected | 956 |
 
 | STAT-BINDING unit — one `(stat, parameter)` pair | Count |
 | --- | ---: |
 | Candidate stat bindings | 2,726 |
-| — accepted | 1,384 |
-| — rejected | 1,342 |
-| — duplicates suppressed | 14 |
-| **Accepted effects** (1,384 − 14) | **1,370** |
+| — accepted | 1,440 |
+| — rejected | 1,286 |
+| — duplicates suppressed | 16 |
+| **Accepted effects** (1,440 − 16) | **1,424** |
 | Effects per accepted clause | 1.54 |
 
 | Accepted effects by target kind | Count |
 | --- | ---: |
-| `self` | 1,319 |
+| `self` | 1,373 |
 | `fleet-hull` | 34 |
 | `fleet-all` | 17 |
 
 | Coverage | Count |
 | --- | ---: |
-| Accepted skills | 756 |
-| Accepted ship-attached skills | 592 (**32.9%** of ship skills) |
-| Bound parameter is `percent` | 1,358 |
+| Accepted skills | 784 |
+| Accepted ship-attached skills | 611 (**33.9%** of ship skills) |
+| Bound parameter is `percent` | 1,412 |
 | Bound parameter is `scalar` | 12 |
 
-Everything reconciles: `891 + 987 = 1,878` clauses; `1,384 + 1,342 = 2,726`
-bindings; `1,384 − 14 = 1,370` effects.
+Everything reconciles: `922 + 956 = 1,878` clauses; `1,440 + 1,286 = 2,726`
+bindings; `1,440 − 16 = 1,424` effects.
 
 `fleet-hull` effects by canonical hull: `dd` 22 · `cvl` 8 · `cl` 7 · `cv` 7 ·
 `bb` 1 · `bbv` 1 · `bc` 1.
 
-Accepted **self** effects by self phrase: `this ship's` **1,317**, `own` **2**.
-No anaphoric pronoun licenses an effect. The self count is **pinned at 1,319** as
-a regression baseline — see below.
+Accepted **self** effects by owner phrase: `this ship's` **1,317**,
+`this boat's` **38**, `this unit's` **16**, `own` **2**. No anaphoric pronoun and
+no pointing demonstrative licenses an effect — see
+[self-reference aliases](#self-reference-aliases).
+
+## Self-reference aliases
+
+`this ship's` is not the only way the game names the skill owner. Two more
+markers do, and until now both were deferred:
+
+| Marker | Candidate clauses | Verdict |
+| --- | ---: | --- |
+| `this ship's` | (the original) | **safe-self** |
+| `own` | (the original) | **safe-self** |
+| `this boat's` | 55 | **safe-self** — accepted |
+| `this unit's` | 14 | **safe-self** — accepted |
+| `that ship's` | 14 | **not-self** — rejected |
+| `that boat's` | 1 | **not-self** — rejected |
+| `those ship's` | 1 | **not-self** — rejected |
+| `this barrage's` | 1 | **not-self** — rejected |
+
+**An alias is extra grammar for `self`, not a new target.** Every effect it
+licenses is `target: { kind: "self" }`, byte-identical in shape to a
+`this ship's` effect. No `self-alias` target kind exists, and none was created.
+
+### Why `this boat's` and `this unit's` are the skill owner
+
+Neither was assumed. Both were proven against the corpus:
+
+- **`boat`** — all 64 skills that say `this boat's` are carried **only by
+  submarines**: 55 `ss` and 3 `ssv` owners, and no other hull says it at all.
+  The prose corefers it with `her` — *"increases **this boat's** torpedo DMG
+  dealt by `$1` and increases **her** DMG dealt against CVs"* (1011390) — and
+  1012470 says *"if there are any **other** Gato-class submarines in the same
+  fleet"*, which only parses if this boat is one of them.
+- **`unit`** — the Date A Live collaboration ships (115xxx). Same coreference:
+  *"Every 2 times **this unit** fires **her** Main Guns"* (115010), *"when **this
+  unit** takes DMG that would incapacitate **her**"* (115060). Every summon in
+  those skills is named outright (Camael, Megiddo, Zadkiel, Metatron) and is
+  **never** called "this unit".
+
+### The demonstrative is half the rule
+
+`boat's` alone is **not** self. Only `this boat's` is. The corpus settles it:
+
+```text
+151580   "increases your SSs' and SSVs' Crit Rate by $1; if the SS or SSV is
+          from the Sakura Empire, also increases THAT BOAT'S TRP by $2"
+                                            -> a fleet member, not the caster
+106430   "When a ship in your Main Fleet readies a Salvo: increases
+          THAT SHIP'S DMG dealt by $1"      -> an ally, not the caster
+1090480  "If there are OTHER Iron Blood ships in the same fleet: increases
+          THOSE SHIP'S FP, TRP, EVA, ACC, and AA by $7"   -> other ships
+```
+
+`this` points at the ship the sentence is about; `that` / `those` point at
+somebody the sentence just mentioned. The latter are rejected as
+`anaphoric-pronoun`, and the previous pronoun rule is untouched: `its own`,
+`her own`, `his own`, `their own` remain refused, and there is still **no general
+pronoun resolution and no guessing**.
+
+### Rejected alias grammar
+
+The **noun** must be proven too, not merely follow `this`:
+
+- `this barrage's torpedoes` (12470) — same demonstrative, but a barrage is not
+  the ship. Deferred as **`unsupported-self-alias`**.
+- `the boat's` / `the ship's` / `the unit's` — no demonstrative at all; these
+  never say *which*.
+- `this vessel's`, `this submarine's`, `this shipgirl's`, `this character's` —
+  plausible, and **absent from the corpus entirely**. They are not accepted.
+  This is what `unsupported-self-alias` is for: if a future sync introduces one,
+  it surfaces **by name** rather than dissolving into `unclassified`, and can
+  then be proven or refused on its own evidence.
+
+### Self baseline delta
+
+| | Before | After |
+| --- | ---: | ---: |
+| self effects | 1,319 | **1,373** |
+| accepted clauses | 891 | 922 |
+| deferred-known | 897 | 864 |
+| unclassified | 90 | 92 |
+| `fleet-all` effects | 17 | **17** (unchanged) |
+| `fleet-hull` effects | 34 | **34** (unchanged) |
+
+The delta is **+54, and every one of those 54 effects comes from an alias
+clause** — the audit asserts `self == 1319 + aliasEffects` exactly. A self count
+that moved for any other reason would not be a coverage win; it would be an
+unnoticed bug, and that assertion is what tells the two apart. 1,319 remains a
+hard regression **floor**.
+
+Of the 69 alias candidate clauses: **31 accepted** (54 effects, 1 duplicate
+suppressed), **36 deferred** (25 `non-stat-phrase`, 10 `weapon-scoped-target`,
+1 `multi-binding`), **2 unclassified**.
+
+### Limitations
+
+- Recognizing the alias fixes the **recipient** only. `Increases this boat's
+  torpedo DMG dealt by $1` is now correctly *self-targeted* — and still deferred,
+  because "torpedo DMG dealt" is a weapon-scoped non-stat. 36 alias clauses are
+  in exactly that position.
+- Two alias clauses are **unclassified**, and deliberately so:
+  - `Increases this boat's surface combat duration by $1` (1090150) — a genuine
+    unknown quantity.
+  - `Increases this boat's TRP stat by $1` (110080) — plainly a TRP buff, but the
+    trailing word `stat` is a **stat-vocabulary** gap, not an alias gap. Fixing it
+    would move the self count for a reason unrelated to aliases, which this task
+    forbids. It stays visible in the ledger as a known follow-up.
+- Accepting the aliases also corrected **7 clauses previously misfiled as
+  `enemy`-targeted** (`enemy` 56 → 49). `Increases this boat's DMG dealt to enemy
+  DDs by $1` was being read as an *enemy recipient* only because the self marker
+  went unrecognized; the recipient is the boat, and "enemy" is a damage scope.
 
 ## Extraction coverage ledger
 
@@ -490,12 +600,12 @@ lands in exactly one disposition:
 
 | Disposition | Meaning | Count |
 | --- | --- | ---: |
-| `accepted` | an inferred effect was emitted | 891 |
-| `deferred-known` | a recognized target/effect family, deliberately not emitted | 897 |
-| `unclassified` | could not be reliably categorized | 90 |
+| `accepted` | an inferred effect was emitted | 922 |
+| `deferred-known` | a recognized target/effect family, deliberately not emitted | 864 |
+| `unclassified` | could not be reliably categorized | 92 |
 | **total** | **= candidate clauses** | **1,878** |
 
-`891 + 897 + 90 = 1,878`. That identity is the point: a candidate phrase cannot
+`922 + 864 + 92 = 1,878`. That identity is the point: a candidate phrase cannot
 drop out unnoticed.
 
 **The candidate universe** is every `increase … by $N` span in a description.
@@ -532,22 +642,26 @@ inherits a work list rather than a mystery.
 
 | Family | Count | Real example |
 | --- | ---: | --- |
-| `non-stat-phrase` | 199 | `increase your fleet's DMG dealt by $3` |
+| `non-stat-phrase` | 223 | `increase your fleet's DMG dealt by $3` |
 | `chained-binding` | 126 | `… AA by $2` **`and RLD by $1`** |
-| `anaphoric-pronoun` | 108 | `increase her DMG dealt by $1` |
-| `weapon-scoped-target` | 97 | `Increases this ship's Main Gun efficiency by $1` |
+| `anaphoric-pronoun` | 108 | `increase her DMG dealt by $1`, `that boat's TRP` |
+| `weapon-scoped-target` | 107 | `Increases this ship's Main Gun efficiency by $1` |
 | `formation-side` | 82 | `Increases the FP of your Vanguard by $1` |
 | `faction` | 63 | `increases your Eagle Union … ships' FP and AA by $2` |
-| `self-alias` | 62 | `Increases this boat's TRP and ACC by $2` |
-| `enemy` | 56 | `increases the DMG taken of enemies hit by $4` |
+| `enemy` | 49 | `increases the DMG taken of enemies hit by $4` |
 | `ship-class` | 22 | `… of all Fletcher-class DDs in your fleet by $1` |
 | `postfix-phrasing` | 21 | `her FP and ACC increases by $3` |
+| `multi-binding` | 17 | `increases this ship's Speed by 3, EVA by $2` |
 | `ambiguous-hull-collective` | 16 | `Increases the FP of all Cruisers in your fleet by $1` |
-| `multi-binding` | 16 | `increases this ship's Speed by 3, EVA by $2` |
 | `unusable-parameter` | 16 | `Increases the FP of all BBs in your fleet by $1` (no `$1` slot) |
 | `named-ship` | 8 | `increases your Emden's EVA by $1` |
 | `random-or-nearby-ally` | 3 | `… of this ship and a random ship in your Vanguard by $3` |
 | `unspecified-fleet` | 2 | `increases the fleet's FP, AA, and EVA by $1` |
+| `unsupported-self-alias` | 1 | `increases the DMG of this barrage's torpedoes by $3` |
+
+The former `self-alias` family (62 clauses) is **gone**: `this boat's` and
+`this unit's` are now extracted as self. See
+[self-reference aliases](#self-reference-aliases).
 
 A clause can be blocked on **more than one axis** — `increases her Main Gun
 efficiency by $1` is blocked by both an anaphoric recipient *and* a weapon-scoped,
@@ -559,13 +673,13 @@ Two families are worth calling out:
 - **`ambiguous-hull-collective`** needs a *sourced decision*, not an extractor.
   "Cruisers" could mean CL, CA, CB or CAV; the game text does not say. Any
   mapping must be recorded as an explicit reconciliation, never guessed.
-- **`self-alias`** (`this boat's`, `this unit's`) is the cheapest available
-  coverage win, and would **grow** the accepted self set. It is deferred rather
-  than slipped in unmeasured.
+- **`unsupported-self-alias`** is a guard, not a backlog item. It catches a
+  `this <noun>'s` whose noun is not a proven self reference, so a future sync
+  cannot smuggle in a new alias unnoticed.
 
 ### Unclassified
 
-90 clauses. These are the honest unknowns — mostly a recipient the prose simply
+92 clauses. These are the honest unknowns — mostly a recipient the prose simply
 never states (`Increases FP by $1` — whose FP?) and stats we do not model
 (`LCK`). The classifier is deliberately **not** widened to sweep them into a
 plausible family: a bucket that never fills tells you nothing.
@@ -575,8 +689,10 @@ extractor refuses to make.
 
 ### Two invariants the audit proves on every run
 
-1. **Self coverage did not regress.** The self-effect count is pinned at
-   **1,319** — the measured value from before group targets existed. Self and
+1. **Self coverage did not regress.** **1,319** — the measured value from before
+   group targets existed — is a hard **floor**. The count is now *pinned exactly*
+   to `1319 + aliasEffects` (see [self-reference aliases](#self-reference-aliases)),
+   so growth is always attributed rather than merely observed. Self and
    group buffs are extracted by the same code, so widening one can narrow the
    other. This is not hypothetical: during this work a wider clause window let
    `increases its Speed by 5, and increases your fleet's AA by $1` be swallowed
@@ -618,7 +734,7 @@ fire on current data.
 
 ### Limitations
 
-- **32.9% of ship skills** carry an inferred effect. The other 67% are silence,
+- **33.9% of ship skills** carry an inferred effect. The other 66% are silence,
   not absence — and every one of those silences is now itemized in the
   [coverage ledger](#extraction-coverage-ledger).
 - A **single unrecognized token rejects the whole clause** — `"FP and Spread
@@ -757,7 +873,7 @@ normalizes magnitudes exactly.
 
 **Step 3 done, narrowly** — [stat buffs](#inferred-effects-stat-buffs) are
 extracted from prose at high confidence for three recipients (`self`,
-`fleet-all`, `fleet-hull`), covering 32.9% of ship skills, with every rejection
+`fleet-all`, `fleet-hull`), covering 33.9% of ship skills, with every rejection
 not merely counted but classified in the
 [coverage ledger](#extraction-coverage-ledger).
 

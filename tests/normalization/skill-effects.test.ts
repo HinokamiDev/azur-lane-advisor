@@ -125,6 +125,36 @@ describe("accepted self stat buffs", () => {
     const { effects } = extractStatBuffs(d, params(d, [["3", "5"]], 2));
     expect(effects[0]!.stat).toBe("spd");
   });
+
+  it("accepts the proven self ALIASES — `this boat's`, `this unit's`", () => {
+    // Extra self grammar, not a new target. `boat` is proven by hull (all 64
+    // skills that say it are carried only by SS/SSV) and by the prose corefering
+    // it with `her`; `unit` by the same coreference in the 115xxx collab skills.
+    for (const marker of ["this boat's", "this unit's"]) {
+      const d = `Increases ${marker} TRP by $1.`;
+      const { effects } = extractStatBuffs(d, onePercent(d));
+      expect(effects.map((e) => e.stat), marker).toEqual(["trp"]);
+      expect(effects[0]!.target, marker).toEqual({ kind: "self" });
+    }
+  });
+
+  it("rejects an unproven noun behind the same demonstrative", () => {
+    // The demonstrative is not enough: the NOUN has to be the ship.
+    for (const marker of ["this barrage's", "this vessel's", "this drone's"]) {
+      const d = `Increases ${marker} FP by $1.`;
+      expect(extractStatBuffs(d, onePercent(d)).effects, marker).toEqual([]);
+    }
+  });
+
+  it("rejects `that`/`those` — the demonstrative points at somebody else", () => {
+    // 151580 proves it: "increases your SSs' and SSVs' Crit Rate by $1; if the
+    // SS or SSV is from the Sakura Empire, also increases THAT BOAT'S TRP by $2"
+    // — that boat is a fleet member, not the caster.
+    for (const marker of ["that boat's", "that ship's", "those ship's"]) {
+      const d = `Increases ${marker} FP by $1.`;
+      expect(extractStatBuffs(d, onePercent(d)).effects, marker).toEqual([]);
+    }
+  });
 });
 
 /* ---------------------------------------------------------------------------
@@ -623,20 +653,32 @@ describe("possessive-pronoun safety", () => {
     }
   });
 
-  it("draws every real SELF effect from a ship-referential phrase", () => {
+  it("draws every real SELF effect from an owner-referential phrase", () => {
+    // The proven owner markers, and nothing else. `this boat's` and `this unit's`
+    // are aliases for the SAME recipient \u2014 they are not a new target.
+    const OWNER_MARKERS = [
+      "this ship's ",
+      "this ship\u2019s ",
+      "this boat's ",
+      "this boat\u2019s ",
+      "this unit's ",
+      "this unit\u2019s ",
+      "own ",
+    ];
     for (const s of skills) {
       for (const e of s.inferredEffects) {
         if (e.target.kind !== "self") continue;
         const lowered = e.evidence.toLowerCase();
-        const shipReferential =
-          lowered.includes("this ship's ") ||
-          lowered.includes("this ship\u2019s ") ||
-          lowered.includes("own ");
-        expect(shipReferential, `${s.id}: ${e.evidence}`).toBe(true);
-        // And never from an anaphoric pronoun.
+        const ownerReferential = OWNER_MARKERS.some((m) => lowered.includes(m));
+        expect(ownerReferential, `${s.id}: ${e.evidence}`).toBe(true);
+        // Never from an anaphoric pronoun...
         expect(lowered).not.toContain("its own");
         expect(lowered).not.toContain("her own");
         expect(lowered).not.toContain("his own");
+        // ...and never from a demonstrative that points somewhere else.
+        expect(lowered).not.toContain("that ship's");
+        expect(lowered).not.toContain("that boat's");
+        expect(lowered).not.toContain("those ship's");
       }
     }
   });

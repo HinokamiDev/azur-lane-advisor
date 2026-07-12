@@ -8,6 +8,7 @@ import {
   buildSkillEffectLedger,
   classifyClause,
   DEFERRED_FAMILIES,
+  PRE_ALIAS_BASELINE,
   SELF_EFFECT_BASELINE,
   type DeferredFamily,
 } from "../../src/normalization/skill-effect-ledger.ts";
@@ -27,6 +28,12 @@ const skills = z.array(Skill).parse(master("skills.json"));
 
 const ledger = buildSkillEffectLedger(ships, skills);
 const vocab = buildShipVocabulary(ships);
+
+const skill = (id: string) => {
+  const found = skills.find((s) => s.id === id);
+  if (found === undefined) throw new Error(`fixture skill ${id} missing from master data`);
+  return found;
+};
 
 /**
  * Classify a single description's clauses, the way the ledger does.
@@ -140,10 +147,16 @@ describe("self coverage did not regress", () => {
     // Growing the fleet patterns must never shrink the self set. The two are
     // extracted by the same code, so this is a real failure mode, not a
     // hypothetical: a wider clause window once swallowed two fleet-all clauses.
+    //
+    // 1319 is now a FLOOR rather than an equality: the proven self aliases
+    // (`this boat's`, `this unit's`) legitimately grow the set. Every effect of
+    // that growth is attributed, so the count is still pinned exactly — just to
+    // `baseline + alias effects` instead of to the bare baseline.
     const self = skills
       .flatMap((s) => s.inferredEffects)
       .filter((e) => e.target.kind === "self").length;
-    expect(self).toBe(SELF_EFFECT_BASELINE);
+    expect(self).toBeGreaterThanOrEqual(SELF_EFFECT_BASELINE);
+    expect(self).toBe(PRE_ALIAS_BASELINE.selfEffects + ledger.selfAlias.acceptedEffects);
   });
 });
 
@@ -278,6 +291,165 @@ describe("deferred-known families", () => {
     const [entry] = classify("Increases this ship's and your Iris Libre DDs' FP by $1.");
     expect(entry!.blockers).toContain("faction");
     expect(entry!.disposition).toBe("deferred-known");
+  });
+});
+
+/* ---------------------------------------------------------------------------
+ * Self-reference aliases: `this boat's`, `this unit's`.
+ *
+ * These are EXTRA SELF GRAMMAR. They add no target kind, and every effect they
+ * license is indistinguishable in shape from a `this ship's` effect.
+ * ------------------------------------------------------------------------- */
+
+describe("self-reference aliases", () => {
+  const selfEffects = () =>
+    skills.flatMap((s) => s.inferredEffects).filter((e) => e.target.kind === "self").length;
+
+  it("accepts `this boat's` — a real corpus clause", () => {
+    // 1011370 Fatal Perforation+: "Increases this boat's TRP and ACC by $2"
+    const s = skill("1011370");
+    const stats = s.inferredEffects.map((e) => e.stat).sort();
+    expect(stats).toEqual(["hit", "trp"]);
+    for (const e of s.inferredEffects) {
+      expect(e.target).toEqual({ kind: "self" }); // EXACTLY self — no new kind
+      expect(e.parameterIndex).toBe(2); // bound to the placeholder the text names
+      expect(e.conditionality).toBe("unresolved");
+      expect(e.confidence).toBe("high");
+      expect(e.source).toBe("description-text");
+      expect(e.evidence).toContain("this boat's");
+      // The magnitude is resolved THROUGH the parameter, never copied onto it.
+      expect(Object.keys(e)).not.toContain("numericValue");
+      expect(Object.keys(e)).not.toContain("value");
+      const p = s.parameters.find((x) => x.index === e.parameterIndex)!;
+      expect(p.referenced).toBe(true);
+      expect(p.levels.every((l) => l.kind === "percent" || l.kind === "scalar")).toBe(true);
+    }
+  });
+
+  it("accepts `this unit's` — a real corpus clause", () => {
+    // 115140 Time-Eating Castle: "Increases this unit's FP by $1."
+    const s = skill("115140");
+    const fp = s.inferredEffects.find((e) => e.stat === "fp")!;
+    expect(fp).toBeDefined();
+    expect(fp.target).toEqual({ kind: "self" });
+    expect(fp.parameterIndex).toBe(1);
+    expect(fp.conditionality).toBe("unresolved");
+    expect(fp.evidence).toContain("this unit's");
+  });
+
+  it("never invents a `self-alias` target kind — an alias is just self", () => {
+    const kinds = new Set(skills.flatMap((s) => s.inferredEffects).map((e) => e.target.kind));
+    expect([...kinds].sort()).toEqual(["fleet-all", "fleet-hull", "self"]);
+    // And an alias effect is byte-identical in shape to a `this ship's` effect.
+    const alias = extractStatBuffs("Increases this boat's FP by $1.", params("x $1"));
+    const canonical = extractStatBuffs("Increases this ship's FP by $1.", params("x $1"));
+    const shape = (e: { evidence: string }) => ({ ...e, evidence: undefined });
+    expect(shape(alias.effects[0]!)).toEqual(shape(canonical.effects[0]!));
+  });
+
+  it("REJECTS the demonstrative that points elsewhere — `that`/`those`", () => {
+    // Proven not-self in the corpus:
+    //   151580  "if the SS or SSV is from the Sakura Empire, also increases
+    //            THAT BOAT'S TRP by $2"          -> a fleet member, not the caster
+    //   106430  "When a ship in your Main Fleet readies a Salvo: increases
+    //            THAT SHIP'S DMG dealt by $1"    -> an ally
+    //   1090480 "If there are OTHER Iron Blood ships ...: increases
+    //            THOSE SHIP'S FP ... by $7"      -> other ships
+    for (const d of [
+      "Increases that boat's TRP by $2.",
+      "Increases that ship's FP by $1.",
+      "Increases those ship's FP by $1.",
+    ]) {
+      const { effects } = extractStatBuffs(d, params(d));
+      expect(effects, d).toEqual([]);
+      const [entry] = classify(d);
+      expect(entry!.disposition, d).toBe("deferred-known");
+      expect(entry!.blockers, d).toContain("anaphoric-pronoun");
+    }
+  });
+
+  it("REJECTS a `this <noun>'s` whose noun is not the ship", () => {
+    // 12470: "increases the DMG of this barrage's torpedoes by $3". Same
+    // demonstrative, but a barrage is not the caster.
+    const d = "Increases the DMG of this barrage's torpedoes by $3.";
+    expect(extractStatBuffs(d, params(d)).effects).toEqual([]);
+    const [entry] = classify(d);
+    expect(entry!.blockers).toContain("unsupported-self-alias");
+    expect(entry!.disposition).toBe("deferred-known");
+  });
+
+  it("REJECTS an UNPROVEN noun rather than guessing it is the ship", () => {
+    // None of these occur in the corpus. They are plausible, and that is exactly
+    // why they must not be assumed. If a sync introduces one, it surfaces here
+    // by name instead of dissolving into `unclassified`.
+    for (const noun of ["vessel", "submarine", "shipgirl", "character"]) {
+      const d = `Increases this ${noun}'s FP by $1.`;
+      expect(extractStatBuffs(d, params(d)).effects, noun).toEqual([]);
+      const [entry] = classify(d);
+      expect(entry!.deferredFamily, noun).toBe("unsupported-self-alias");
+    }
+  });
+
+  it("keeps rejecting the anaphoric possessives — the old rule is untouched", () => {
+    for (const d of [
+      "Increases its own FP by $1.",
+      "Increases her own FP by $1.",
+      "Increases his own FP by $1.",
+      "Increases their own FP by $1.",
+    ]) {
+      expect(extractStatBuffs(d, params(d)).effects, d).toEqual([]);
+    }
+  });
+
+  it("does not accept the bare noun without the demonstrative", () => {
+    // "the boat's" / "the ship's" never say WHICH boat.
+    for (const d of ["Increases the boat's FP by $1.", "Increases the unit's FP by $1."]) {
+      expect(extractStatBuffs(d, params(d)).effects, d).toEqual([]);
+    }
+  });
+
+  it("leaves an alias clause with an unmodelled QUANTITY deferred, not accepted", () => {
+    // The recipient is fine; the quantity is not a stat. Recognizing the alias
+    // must not smuggle a non-stat buff through.
+    const [weapon] = classify("Increases this boat's torpedo DMG dealt by $1.");
+    expect(weapon!.disposition).toBe("deferred-known");
+    expect(weapon!.targetFamily).toBe("self"); // recipient resolved...
+    expect(weapon!.deferredFamily).toBe("weapon-scoped-target"); // ...quantity did not
+  });
+
+  it("attributes the ENTIRE self-effect delta to the aliases", () => {
+    // A self count that moved for any other reason is not a coverage win — it is
+    // an unnoticed bug. This is the assertion that tells the two apart.
+    const alias = ledger.selfAlias;
+    expect(selfEffects()).toBe(PRE_ALIAS_BASELINE.selfEffects + alias.acceptedEffects);
+    expect(ledger.acceptedEffectsByTargetKind["self"]).toBe(
+      PRE_ALIAS_BASELINE.selfEffects + alias.acceptedEffects,
+    );
+    expect(alias.acceptedEffects).toBeGreaterThan(0);
+  });
+
+  it("still clears the old self floor of 1319", () => {
+    expect(selfEffects()).toBeGreaterThanOrEqual(SELF_EFFECT_BASELINE);
+  });
+
+  it("does NOT move the group targets — a self-grammar change must not touch them", () => {
+    const byKind = (k: string) =>
+      skills.flatMap((s) => s.inferredEffects).filter((e) => e.target.kind === k).length;
+    expect(byKind("fleet-all")).toBe(PRE_ALIAS_BASELINE.fleetAllEffects);
+    expect(byKind("fleet-hull")).toBe(PRE_ALIAS_BASELINE.fleetHullEffects);
+  });
+
+  it("does not change the candidate universe — the scanner was not touched", () => {
+    expect(ledger.totals.candidateClauses).toBe(PRE_ALIAS_BASELINE.candidateClauses);
+  });
+
+  it("accounts for EVERY alias clause — none was silently dropped", () => {
+    const alias = ledger.selfAlias;
+    expect(alias.acceptedClauses + alias.deferredClauses + alias.unclassifiedClauses).toBe(
+      alias.candidateClauses,
+    );
+    // The two proven phrases, and only those.
+    expect(Object.keys(alias.clausesByPhrase).sort()).toEqual(["this boat's", "this unit's"]);
   });
 });
 
