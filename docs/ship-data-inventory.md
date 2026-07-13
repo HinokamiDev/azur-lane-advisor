@@ -62,6 +62,12 @@ her systematically — and it flatters, so it would never look wrong.
 `baseStats`, `limitBreakStages`, `skillIds` or `equipmentSlots`. See
 [Retrofit effects](#retrofit-effects).
 
+**Applied Ship State v0 is the safe replacement for the legacy top-level fields.**
+`shipAtAppliedState(ship, {limitBreakStage, retrofitMode})` gives one coherent
+ship — a single limit-break stage, with or without the full retrofit. Future
+advisor/scoring code must read that, **not** `baseStats` / `equipmentSlots` /
+`skillIds`. See [Applied Ship State v0](#applied-ship-state-v0).
+
 ## Sources inspected
 
 | Source | Records | What it uniquely holds |
@@ -293,18 +299,129 @@ in the data itself. Nothing in normalization applies a retrofit delta.
 A retrofitted ship's real skill list is now **derivable** — apply
 `skillChanges` to `skillIds` — but deriving it is the consumer's deliberate act.
 
-### How a future advisor / optimizer should use this
+### Applying them
 
-1. Pick a limit-break stage and read it coherently via `shipAtStage()`.
-2. Pick the retrofit nodes to consider **owned**. Respect `parentNodeIds`, the
-   per-node `minLevel` / `minLimitBreak`, and the fact that a node is bought
-   *stage by stage*.
-3. Layer the deltas over that stage: add `statBonuses`, apply `skillChanges` to
-   the skill list, apply `equipmentSlotChanges` to the slots.
-4. Cost a plan from `requirements` + `stages[].items` — and decide, explicitly,
-   what `coins` means on a multi-stage node.
-5. If `hullChange` is non-null, remember `formationSide` is **derived from the
-   hull**, so applying it is not a one-field change.
+Do not layer these deltas by hand — **use Applied Ship State v0** (below). It is
+the one place that knows a hull change re-derives `formationSide`, that a
+replacement removes the old skill, and that a `retro.stats` rebase is not a bonus.
+
+## Applied Ship State v0
+
+`src/ship-state/applied.ts` — `shipAtAppliedState(ship, options)`.
+
+**This is the safe input for any future advisor or scoring code.** It is a
+*runtime derivation*: nothing is written back into master data, and the ship it
+reads is never mutated.
+
+### Why the legacy top-level fields are unsafe for scoring
+
+`ship.baseStats`, `ship.equipmentSlots` and `ship.skillIds` are a **compatibility
+view with a mixed basis**: the stats are un-limit-broken (LB0) while the slots and
+skills are fully limit-broken. `basis.mixed` is `true` for **874 of 877 ships**.
+Reading them together describes a ship that **never exists** — a level-1 stat
+block bolted to a max-limit-break slot layout. Scoring off them scores a fiction.
+
+Applied state reads **one stage**, so the bug is not merely discouraged — it is
+unrepresentable.
+
+### Inputs
+
+```ts
+shipAtAppliedState(ship, {
+  limitBreakStage: "base" | "max" | 0 | 1 | 2 | 3,  // never an array position
+  retrofitMode:    "none" | "full",
+  hulls?:  HullType[],   // master hulls.json — needed only for a hull change
+  skills?: Skill[],      // optional; when given, applied skill ids are checked
+})
+```
+
+Returns a **result**, not a throw:
+`{ok: true, state}` or `{ok: false, error}`. It is rejected — clearly, never with
+a silent fallback to a different ship — when the limit-break stage does not exist
+(`unknown-limit-break-stage`) or when `"full"` is asked of a ship with no retrofit
+(`ship-has-no-retrofit`).
+
+### Output
+
+`AppliedShipState`: `shipId`, `name`, `limitBreakStage`, `retrofitMode`,
+`hullType`, `formationSide`, `rarity`, `faction`, `className`, `stats`,
+`skillIds`, `equipmentSlots`, `oilCost`, `armor`, `appliedSources`, `warnings`.
+
+Helpers: `getAppliedShipStat()` (returns `null`, **never NaN**),
+`listAppliedSkills()`, `listAppliedEquipmentSlots()`, `validateAppliedSkills()`.
+
+### Supported: no/full retrofit only
+
+| Mode | Behaviour |
+| --- | --- |
+| `"none"` | exactly the selected stage: its stats, skills, slots, oil. Hull and side untouched. |
+| `"full"` | the stage, plus **every** structured retrofit delta. |
+
+**Partial retrofit is NOT supported** — no per-node applied state, no cost
+calculation, no planning. A single node's stat effect exists upstream *only as
+prose*, so a per-node state cannot be derived without inventing numbers.
+
+### How the deltas are applied (`"full"`)
+
+- **Stats** — the structured `statBonuses` only, added to the stage's block.
+  Sparse semantics are preserved: a stat the hull lacks stays **absent**, not `0`.
+  A bonus for a stat the stage does not state (Fusou, a battleship, gains `avi`
+  when she becomes a BBV) *is* applied — the source explicitly grants it — from a
+  zero base, and warns. The `retro.stats` keys other than `flat` are a hull
+  **rebase**, not a bonus, and are **never** applied.
+- **Skills** — `added` appends; `replaced` **removes the displaced skill and adds
+  the new one**; `unknown` is not applied and warns. `ship.skillIds` is never
+  mutated.
+- **Equipment slots** — matched by the stable `slotIndex`, never by array
+  position. Efficiency / mount / preload deltas are **additive and signed**
+  (An Shan really does trade −0.55 slot-1 efficiency for +1 mount); types and
+  default equipment are **replacements**. A delta naming a slot the stage lacks
+  warns rather than crashing.
+- **Hull → formation side** — a hull change updates `hullType` and then
+  **re-derives** `formationSide` from the hull catalog (`hulls.json`, the game's
+  own `team_type`). The old side is never carried over and the hull *code* is
+  never used to infer a side. Without a catalog the side becomes `unsupported`
+  and warns — it does not guess.
+- **Armor** — carried through unchanged. The retrofit states no structured armor
+  delta, and a label is never inferred.
+
+### Coverage (measured by running it on all 877 ships, at max LB)
+
+| | Count |
+| --- | ---: |
+| ships supporting `"full"` | 107 |
+| ships where `"full"` is correctly rejected | 770 |
+| full-retro states whose **stats** differ | 107 |
+| … whose **skills** differ | 106 |
+| … whose **equipment slots** differ | 107 |
+| … whose **hull type** changes | 9 |
+| … whose **formation side** changes | 0 |
+
+The side lands on the same value for all 9 hull changes (`dd -> ddgv` is vanguard
+either way). That is the **source's answer, not an assumption** — and `ddgv` is
+*no ship's base hull*, so it could only come from `hulls.json`.
+
+### The hull catalog
+
+`data/generated/master/hulls.json` (26 hulls) is new, and exists for exactly one
+reason: `formationSide` is a property of the **hull**, and a retrofit can change
+the hull. Re-deriving the side needs a hull-keyed lookup, and the ship corpus
+cannot provide one — `ddgv` is no ship's base hull. It carries `id`, `code`,
+`typeName`, `formationSide` and provenance, all from the same `team_type` source
+normalization already used. Five hulls (`torpedo_ship`, `cargo_ship`, …) have no
+`team_type` and are honestly `unsupported`.
+
+### Known limitations
+
+- **No partial retrofit.** See above.
+- **No cost or planning.** `requirements` / `stages[].items` are normalized but
+  applied state does not spend them.
+- **No level projection.** A stage is LB0..LB3 at **level 1**. Applied state does
+  not know about level 100/120 — the growth formula is in no local source.
+- **No equipment, augment, fleet-tech or skill effects** are layered in. Applied
+  state is the ship's *own* state.
+- **Efficiency is floating point.** Signed deltas are applied as stated; compare
+  with a tolerance, not `===`.
 
 ## Upstream but NOT normalized (9 facts)
 
@@ -377,26 +494,28 @@ Run `npm run ships:audit` for the per-fact breakdown behind each row.
 
 ## Optimizer relevance ranking
 
-**Done in this slice** — retrofit effects as deltas: the node graph (with stages
-and costs), stat bonuses, skill changes, slot changes.
+**Done in this slice** — Applied Ship State v0: one coherent limit-break stage,
+with or without the full retrofit, plus the source-backed hull catalog that lets
+a hull change re-derive `formationSide`.
 
-**Done previously** — limit-break stages, per-stage stats/slots/skills, oil cost,
-explicit basis metadata, safe stat accessors, armor as an explicit code.
+**Done previously** — retrofit effects as deltas (node graph with stages and
+costs, stat bonuses, skill changes, slot changes); limit-break stages, per-stage
+stats/slots/skills, oil cost, explicit basis metadata, safe stat accessors, armor
+as an explicit code.
 
 **High — an advisor is still not credible without these**
 
-1. **Applied ship state.** The retrofit deltas are normalized but nothing applies
-   them. A pure `(ship, lbStage, retrofitNodes) -> applied ship` is the next slice.
-2. **Stat basis at a comparable level.** Stages give us LB0..LB3, but a ship is
+1. **Stat basis at a comparable level.** Stages give us LB0..LB3, but a ship is
    fought at level 100/120, not level 1. Either normalize Lycoris's precomputed
    `level100`/`level120` (85.7%) or the growth coefficients (MrLar, 100%).
-3. **Variant link.** Required to reason about a ship and its alternate forms as
+2. **Variant link.** Required to reason about a ship and its alternate forms as
    one account entity. The edge still does not exist.
-4. **Armor label mapping.** The code is explicit now; it still cannot be *reasoned*
+3. **Armor label mapping.** The code is explicit now; it still cannot be *reasoned*
    about until a source names the classes.
-5. Already usable: **oil cost**, **per-stage slot efficiency**, **fleet-tech stat
-   bonuses**, faction / class / hull / formationSide (needed by the deferred
-   skill-target families in `docs/skill-data-audit.md`).
+4. Already usable: **Applied Ship State v0**, **oil cost**, **per-stage slot
+   efficiency**, **fleet-tech stat bonuses**, faction / class / hull /
+   formationSide (needed by the deferred skill-target families in
+   `docs/skill-data-audit.md`).
 
 **Medium** — acquisition source, class tags, enhance values, build time,
 server availability.
@@ -408,12 +527,10 @@ history.
 
 **None is implemented by this task.**
 
-1. **Derive applied ship state** for a selected limit-break + retrofit state —
-   *the next slice*. The retrofit deltas exist now; nothing applies them. A pure
-   `(ship, lbStage, retrofitNodes) -> applied ship` must resolve, **explicitly**:
-   whether a node's `coins` is per-stage or per-node, how a `hullChange`
-   re-derives `formationSide`, and what the `retro.stats` **rebase** (not a bonus)
-   means for a converted hull.
+1. **Start Advisor v0 on top of `shipAtAppliedState()`** — *the next slice*, and
+   **not** on the legacy top-level fields. Applied Ship State v0 is the safe
+   input. Anything that scores a ship off `baseStats` + `equipmentSlots` is
+   scoring a ship that does not exist.
 
 2. **Normalize the max-level stat basis.**
    The stages compare ships at LB0..LB3; an advisor compares them at level 120.
@@ -441,7 +558,12 @@ reverse-engineered by curve-fitting, which would be inventing a game rule.
   is still a level-1 ship with max slots.
 - **The top-level fields still mix stages.** They are preserved for compatibility
   and are now self-describing, but `basis.mixed` is `true` for 874 ships. Prefer
-  `limitBreakStages` / `shipAtStage()`.
+  **`shipAtAppliedState()`** — or `limitBreakStages` / `shipAtStage()` — and never
+  score off `baseStats` + `equipmentSlots`.
+- **Applied Ship State v0 supports no/full retrofit only.** Partial retrofit node
+  state is not supported, and will not be until a node's stat effect exists as
+  something other than prose. Applied state is also a level-1 view: it fixes the
+  BASIS, not the LEVEL, and layers in no equipment, augment or fleet-tech effects.
 - **Retrofit effects are normalized as DELTAS and are not applied.** `baseStats`,
   `limitBreakStages`, `skillIds` and `equipmentSlots` stay pre-retrofit, and
   `basis.retrofitApplied` is a literal `false`. Per-stage stat effects remain

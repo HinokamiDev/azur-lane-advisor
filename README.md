@@ -42,6 +42,18 @@ Implemented:
 - **Ship equipment loadouts** — assign one physical copy to one real ship slot,
   validated against master data. See [Ship loadouts](#ship-loadouts).
 
+- **Applied Ship State v0** (`src/ship-state/applied.ts`) — `shipAtAppliedState()`
+  derives a **coherent** ship: one selected limit-break stage, with retrofit
+  `"none"` or `"full"`. **This is the input any future advisor/scoring code must
+  use.** The top-level `baseStats` / `equipmentSlots` / `skillIds` are a legacy
+  compatibility view with a **mixed basis** (LB0 stats bolted to max-LB slots and
+  skills, for 874 of 877 ships) — scoring off them scores a ship that never
+  exists. Retrofit deltas are layered on deliberately: stats stay sparse and never
+  NaN, a replaced skill removes the old one, slots match by stable index, and a
+  hull change **re-derives** `formationSide` from the source-backed hull catalog.
+  **Partial retrofit node selection is not supported** — a node's stat effect
+  exists upstream only as prose. Measure it with `npm run ships:audit`; see
+  [docs/ship-data-inventory.md](docs/ship-data-inventory.md).
 - **Surface fleet formation rules** (`src/fleet/formation.ts`) — the domain
   foundation only. See [Fleet formation](#fleet-formation).
 - **Saved manual fleet templates** — fleet CRUD and position assignment in the

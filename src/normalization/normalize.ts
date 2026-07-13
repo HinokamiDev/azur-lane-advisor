@@ -20,6 +20,7 @@ import type {
   Augment,
   Equipment,
   FieldProvenance,
+  HullType,
   ProvenanceMap,
   RetrofitItemCost,
   RetrofitNode,
@@ -122,6 +123,45 @@ function formationSideFor(
   // `unsupported` is not a real `team_type`, so a literal match on it is a
   // source value we do not understand — treat it as unsupported anyway.
   return parsed.success && parsed.data !== "unsupported" ? parsed.data : "unsupported";
+}
+
+/**
+ * The hull catalog: every hull the game defines, with its fleet side.
+ *
+ * Emitted as master data so that RUNTIME code (applied ship state) can re-derive
+ * `formationSide` after a retrofit hull change without inferring it from the hull
+ * code. It reuses `formationSideFor` — the same resolver, the same source — so
+ * there is exactly one place that decides what side a hull deploys on.
+ *
+ * The union of the local hull catalog and the source's own keys, so a hull the
+ * game knows but we have no code for is still listed (as `unsupported`) rather
+ * than silently missing.
+ */
+export function normalizeHullTypes(sources: LoadedSources): HullType[] {
+  const { rawEn } = sources;
+  const ids = new Set<number>(Object.keys(HULL_TYPES).map(Number));
+  for (const key of Object.keys(rawEn.shipDataByType)) {
+    const id = Number(key);
+    if (Number.isInteger(id)) ids.add(id);
+  }
+
+  return [...ids]
+    .sort((a, b) => a - b)
+    .map((id) => {
+      const entry = rawEn.shipDataByType[String(id)];
+      const typeName = entry?.type_name;
+      return {
+        ...resolveCatalog(HULL_TYPES, id),
+        typeName: typeof typeName === "string" && typeName !== "" ? typeName : null,
+        formationSide: formationSideFor(id, rawEn.shipDataByType),
+        provenance: [
+          {
+            ...prov("azur-lane-tools-data", RAWEN_SHIP_BY_TYPE_PATH, String(id), rawEn.commit),
+            transformation: "team_type / type_name of the hull type",
+          },
+        ],
+      };
+    });
 }
 
 /** Turn one MrLar stat record into a normalized, SPARSE stat block. */

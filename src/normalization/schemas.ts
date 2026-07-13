@@ -58,6 +58,29 @@ export type IntCodeRef = z.infer<typeof IntCodeRef>;
 export const FormationSide = z.enum(["main", "vanguard", "submarine", "unsupported"]);
 export type FormationSide = z.infer<typeof FormationSide>;
 
+/**
+ * One hull type, with the fleet side the GAME assigns it.
+ *
+ * This exists because a ship's `formationSide` is a property of its HULL, and a
+ * retrofit can CHANGE the hull (An Shan: dd -> ddgv). Re-deriving the side after
+ * a hull change needs a hull-keyed lookup, and the only honest source for it is
+ * the same `team_type` normalization already reads.
+ *
+ * Persisting it is what lets runtime code re-derive the side WITHOUT inferring
+ * anything from the hull code. `ddgv` is the reason: NO ship has it as a base
+ * hull, so it cannot be recovered from the ship corpus — only from the source.
+ */
+export const HullType = z.object({
+  id: z.number().int(),
+  code: z.string().min(1),
+  /** The game's own `type_name` ("Destroyer", "DDG"). Null when unstated. */
+  typeName: z.string().nullable(),
+  /** The game's own `team_type`. `unsupported` when the source has no entry. */
+  formationSide: FormationSide,
+  provenance: z.array(FieldProvenance).min(1),
+});
+export type HullType = z.infer<typeof HullType>;
+
 export const ShipClassification = z.object({
   isBase: z.boolean(),
   hasRetrofit: z.boolean(),
@@ -81,6 +104,7 @@ export const ShipSlot = z.object({
   defaultEquipmentId: z.number().int().nullable(),
   capacity: z.number().int().optional(),
 });
+export type ShipSlot = z.infer<typeof ShipSlot>;
 
 /**
  * A stat block. SPARSE BY HULL, and deliberately so.

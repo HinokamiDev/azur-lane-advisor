@@ -407,10 +407,28 @@ describe("report", () => {
   it("names the three recommended slices", () => {
     expect(text).toContain("Resolve the limit-break basis");
     expect(text).toContain("Normalize the limit-break table");
-    // The retrofit slice has LANDED, so the audit must stop recommending it and
-    // point at what it actually unblocked: applying the deltas.
+    // Both the retrofit slice and the applied-state slice have LANDED, so the
+    // audit must stop recommending them and point at what they unblocked.
     expect(text).not.toContain("Normalize the retrofit effect");
-    expect(text).toContain("Derive APPLIED ship state");
+    expect(text).not.toContain("Derive APPLIED ship state for a selected");
+    expect(text).toContain("Start Advisor v0");
+  });
+
+  it("reports Applied Ship State v0, and its hard boundary", () => {
+    expect(text).toContain("Applied Ship State v0");
+    expect(text).toContain(
+      "APPLIED SHIP STATE v0 SUPPORTS A SELECTED LIMIT-BREAK STAGE PLUS",
+    );
+    expect(text).toContain("NO/FULL RETROFIT ONLY. PARTIAL RETROFIT NODE STATE IS NOT SUPPORTED.");
+
+    const as = audit.appliedState;
+    expect(as.helperAvailable).toBe(true);
+    expect(as.fullRetrofitSupported).toBe(107);
+    expect(as.fullRetrofitRejected).toBe(770);
+    expect(as.changesStats).toBe(107);
+    expect(as.changesSkills).toBe(106);
+    expect(as.changesEquipmentSlots).toBe(107);
+    expect(as.changesHullType).toBe(9);
   });
 
   it("refuses to reverse-engineer the level formula", () => {

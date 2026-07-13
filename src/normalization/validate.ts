@@ -5,6 +5,7 @@ import {
   ConflictRecord,
   Equipment,
   GeneratedManifest,
+  HullType,
   Ship,
   Skill,
   SourceName,
@@ -44,6 +45,7 @@ export function validate(projectRoot: string): ValidateResult {
   const equipment = load("equipment.json", z.array(Equipment));
   const skills = load("skills.json", z.array(Skill));
   const augments = load("augments.json", z.array(Augment));
+  const hulls = load("hulls.json", z.array(HullType));
   const manifest = load("manifest.json", GeneratedManifest);
   const conflicts = load("reports/conflicts.json", z.array(ConflictRecord));
   const unmatched = load("reports/unmatched-records.json", z.array(UnmatchedRecord));
@@ -66,6 +68,37 @@ export function validate(projectRoot: string): ValidateResult {
   check(equipment, "equipment");
   check(skills, "skills");
   check(augments, "augments");
+
+  // The hull catalog must actually cover the hulls the ships use, AND the hulls
+  // a retrofit converts INTO — otherwise applied state cannot re-derive
+  // `formationSide` after a hull change and would have to guess.
+  const hullIds = new Set(hulls.map((h) => h.id));
+  const seenHulls = new Set<number>();
+  for (const h of hulls) {
+    if (seenHulls.has(h.id)) errors.push(`hulls duplicate hull id ${h.id}`);
+    seenHulls.add(h.id);
+  }
+  for (const ship of ships) {
+    if (!hullIds.has(ship.hullType.id)) {
+      errors.push(`ship ${ship.id} has hull ${ship.hullType.id} missing from hulls.json`);
+    }
+    const to = ship.retrofit.effects?.hullChange?.to;
+    if (to !== undefined && !hullIds.has(to.id)) {
+      errors.push(
+        `ship ${ship.id} retrofits into hull ${to.id}, which is missing from hulls.json`,
+      );
+    }
+    if (to !== undefined) {
+      const side = hulls.find((h) => h.id === to.id)?.formationSide;
+      if (side === "unsupported") {
+        // Not an error: the source genuinely may not state a side. But it means
+        // applied state will report `unsupported` rather than invent one.
+        warnings.push(
+          `ship ${ship.id} retrofits into hull ${to.id} (${to.code}), whose fleet side the source does not state`,
+        );
+      }
+    }
+  }
 
   // Source ID string type check (all optional but every present entry
   // must be a string or array of strings)

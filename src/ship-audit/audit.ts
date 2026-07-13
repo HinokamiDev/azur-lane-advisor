@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
-import { Ship } from "../normalization/schemas.ts";
+import { HullType, Ship } from "../normalization/schemas.ts";
 import { MASTER_DIR_REL } from "../normalization/sync.ts";
+import { shipAtAppliedState } from "../ship-state/applied.ts";
 
 /**
  * A factual inventory of what this repository knows about a SHIP.
@@ -722,6 +723,18 @@ const FACTS: readonly FactSpec[] = [
   },
   {
     category: "limit-break / retrofit",
+    fact: "APPLIED ship state (LB stage + no/full retrofit)",
+    status: "normalized",
+    normalizedField: "(runtime: shipAtAppliedState)",
+    source: "limitBreakStages + retrofit.effects + hulls.json",
+    shape: "structured",
+    optimizerSafe: true,
+    priority: "high",
+    note: "a RUNTIME derivation, not a stored field. One coherent stage, deltas layered on deliberately. Every ship has one; 107 additionally support retrofit `full`. PARTIAL retrofit is not supported",
+    present: () => true,
+  },
+  {
+    category: "limit-break / retrofit",
     fact: "retrofit COSTS (coins / blueprints / duplicates)",
     status: "normalized",
     normalizedField: "retrofit.effects.nodes[].{requirements,stages[].items}",
@@ -1084,6 +1097,38 @@ export interface ShipAudit {
   }[];
   readonly limitBreak: LimitBreakCoverage;
   readonly retrofit: RetrofitCoverage;
+  readonly appliedState: AppliedStateCoverage;
+}
+
+/**
+ * What Applied Ship State v0 actually derives.
+ *
+ * Measured by RUNNING the derivation over the whole corpus, not by inspecting
+ * the source — so this reports what a consumer would really get.
+ */
+export interface AppliedStateCoverage {
+  /** Whether the helper module is present and usable. */
+  readonly helperAvailable: boolean;
+  /** Ships for which `retrofitMode: "full"` is derivable. */
+  readonly fullRetrofitSupported: number;
+  /** Ships for which it is correctly REJECTED (they have no retrofit). */
+  readonly fullRetrofitRejected: number;
+  /** Full-retro states that differ from the no-retro state, by dimension. */
+  readonly changesStats: number;
+  readonly changesSkills: number;
+  readonly changesEquipmentSlots: number;
+  readonly changesHullType: number;
+  readonly changesFormationSide: number;
+  /** Warning code -> occurrences across the corpus. */
+  readonly warningCategories: Readonly<Record<string, number>>;
+  readonly examples: readonly {
+    readonly name: string;
+    readonly hull: string;
+    readonly side: string;
+    readonly stats: string;
+    readonly skills: string;
+    readonly slots: string;
+  }[];
 }
 
 /**
@@ -1379,6 +1424,88 @@ function bump(counter: Record<string, number>, key: string): void {
   counter[key] = (counter[key] ?? 0) + 1;
 }
 
+/**
+ * Applied Ship State v0 coverage — measured by actually RUNNING the derivation
+ * on every ship, at max limit break, in both retrofit modes.
+ */
+function buildAppliedStateCoverage(
+  ships: readonly Ship[],
+  hulls: readonly HullType[],
+): AppliedStateCoverage {
+  const warningCategories: Record<string, number> = {};
+  let fullRetrofitSupported = 0;
+  let fullRetrofitRejected = 0;
+  let changesStats = 0;
+  let changesSkills = 0;
+  let changesEquipmentSlots = 0;
+  let changesHullType = 0;
+  let changesFormationSide = 0;
+  const examples: Array<AppliedStateCoverage["examples"][number]> = [];
+
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+  for (const ship of ships) {
+    const full = shipAtAppliedState(ship, {
+      limitBreakStage: "max",
+      retrofitMode: "full",
+      hulls,
+    });
+    if (!full.ok) {
+      // Not a failure of the audit: a ship with no retrofit MUST be rejected.
+      fullRetrofitRejected += 1;
+      continue;
+    }
+    fullRetrofitSupported += 1;
+
+    const none = shipAtAppliedState(ship, {
+      limitBreakStage: "max",
+      retrofitMode: "none",
+      hulls,
+    });
+    if (!none.ok) continue;
+
+    const f = full.state;
+    const n = none.state;
+    if (!same(n.stats, f.stats)) changesStats += 1;
+    if (!same(n.skillIds, f.skillIds)) changesSkills += 1;
+    if (!same(n.equipmentSlots, f.equipmentSlots)) changesEquipmentSlots += 1;
+    if (n.hullType.id !== f.hullType.id) changesHullType += 1;
+    if (n.formationSide !== f.formationSide) changesFormationSide += 1;
+    for (const w of f.warnings) bump(warningCategories, w.code);
+
+    if (["An Shan", "Fusou", "Comet"].includes(ship.names.en ?? "")) {
+      const statDelta = Object.keys(f.stats ?? {})
+        .filter((k) => (f.stats as Record<string, unknown>)[k] !== (n.stats as Record<string, unknown> | null)?.[k])
+        .sort()
+        .map((k) => `${k} ${(n.stats as Record<string, unknown> | null)?.[k] ?? "-"}->${(f.stats as Record<string, unknown>)[k]}`)
+        .join(" ");
+      examples.push({
+        name: ship.names.en ?? ship.id,
+        hull: n.hullType.id === f.hullType.id ? f.hullType.code : `${n.hullType.code} -> ${f.hullType.code}`,
+        side: n.formationSide === f.formationSide ? f.formationSide : `${n.formationSide} -> ${f.formationSide}`,
+        stats: statDelta || "(unchanged)",
+        skills: `${n.skillIds.join(",")} -> ${f.skillIds.join(",")}`,
+        slots: `${n.equipmentSlots.length} slots, ${f.appliedSources.applied.equipmentSlotChanges} changed`,
+      });
+    }
+  }
+
+  return {
+    helperAvailable: true,
+    fullRetrofitSupported,
+    fullRetrofitRejected,
+    changesStats,
+    changesSkills,
+    changesEquipmentSlots,
+    changesHullType,
+    changesFormationSide,
+    warningCategories: Object.fromEntries(
+      Object.entries(warningCategories).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
+    ),
+    examples: [...examples].sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
 export function auditShips(projectRoot: string): ShipAudit {
   const sources: SourceFile[] = SOURCE_SPECS.map((spec) => {
     const path = resolve(projectRoot, spec.rel);
@@ -1405,6 +1532,14 @@ export function auditShips(projectRoot: string): ShipAudit {
   const shipsPath = resolve(projectRoot, `${MASTER_DIR_REL}/ships.json`);
   const ships = z.array(Ship).parse(JSON.parse(readFileSync(shipsPath, "utf8")));
   if (ships.length === 0) throw new ShipAuditError("normalized ships.json is empty");
+
+  // The hull catalog. Applied state needs it to re-derive `formationSide` after
+  // a retrofit hull change — without it the side would be `unsupported`, and the
+  // audit would be measuring a degraded derivation rather than the real one.
+  const hullsPath = resolve(projectRoot, `${MASTER_DIR_REL}/hulls.json`);
+  const hullTypes = existsSync(hullsPath)
+    ? z.array(HullType).parse(JSON.parse(readFileSync(hullsPath, "utf8")))
+    : [];
 
   // Retrofit skill changes are checked against the NORMALIZED skill set, so the
   // audit reports a dangling reference rather than assuming every id resolves.
@@ -1507,6 +1642,7 @@ export function auditShips(projectRoot: string): ShipAudit {
     },
     limitBreak: buildLimitBreakCoverage(ships),
     retrofit: buildRetrofitCoverage(ships, normalizedSkillIds),
+    appliedState: buildAppliedStateCoverage(ships, hullTypes),
     statPresence: STAT_KEYS.map((stat) => {
       const missingShips = ships.filter(
         (s) => !num((s.baseStats as Row | null)?.[stat] ?? null),
@@ -1703,7 +1839,53 @@ export function formatShipAudit(audit: ShipAudit): string {
   line("   in the data itself. A retrofitted ship's real skill list is now DERIVABLE");
   line("   — apply `retrofit.effects.skillChanges` to `skillIds` — but deriving it");
   line("   is the consumer's deliberate act, not something normalization did behind");
-  line("   its back.");
+  line("   its back. `shipAtAppliedState()` is that deliberate act. See below.");
+  line();
+
+  const as = audit.appliedState;
+  line("Applied Ship State v0  (src/ship-state/applied.ts)");
+  line(`  helper available               ${as.helperAvailable ? "yes" : "NO"}`);
+  line(`  ships supporting retrofit full ${as.fullRetrofitSupported}`);
+  line(`  ships where full is REJECTED   ${as.fullRetrofitRejected}  (they have no retrofit)`);
+  line("  Measured by RUNNING the derivation on all 877 ships at max limit break,");
+  line("  in both modes — not by re-reading the source.");
+  line();
+  line("  full-retro states that DIFFER from the no-retro state");
+  line(`    stats change                 ${as.changesStats}`);
+  line(`    skills change                ${as.changesSkills}`);
+  line(`    equipment slots change       ${as.changesEquipmentSlots}`);
+  line(`    hull type changes            ${as.changesHullType}`);
+  line(`    formation side changes       ${as.changesFormationSide}`);
+  line("    The side is RE-DERIVED from the hull catalog after a hull change, not");
+  line("    carried over. It happens to land on the same side for all 9 hull");
+  line("    changes (dd -> ddgv is vanguard either way) — that is the source's");
+  line("    answer, not an assumption, and `ddgv` is no ship's base hull so it");
+  line("    could only come from `hulls.json`.");
+  line();
+  if (Object.keys(as.warningCategories).length > 0) {
+    line("  warning categories (unsupported / unapplied retrofit data)");
+    for (const [code, count] of Object.entries(as.warningCategories)) {
+      line(`    ${code.padEnd(30)} ${count}`);
+    }
+    line();
+  }
+  if (as.examples.length > 0) {
+    line("  examples (max limit break, retrofit full)");
+    for (const ex of as.examples) {
+      line(`    ${ex.name}`);
+      line(`      hull   ${ex.hull}   side ${ex.side}`);
+      line(`      stats  ${ex.stats}`);
+      line(`      skills ${ex.skills}`);
+      line(`      slots  ${ex.slots}`);
+    }
+    line();
+  }
+  line("!! APPLIED SHIP STATE v0 SUPPORTS A SELECTED LIMIT-BREAK STAGE PLUS");
+  line("   NO/FULL RETROFIT ONLY. PARTIAL RETROFIT NODE STATE IS NOT SUPPORTED.");
+  line("   A single node's stat effect exists upstream only as PROSE, so a");
+  line("   per-node applied state cannot be derived without inventing numbers.");
+  line("   Applied state is a RUNTIME derivation: it is never written back into");
+  line("   master data, and it never mutates the ship it reads.");
   line();
 
   line("STAT BLOCK IS SPARSE BY HULL — now documented, with a safe accessor");
@@ -1793,13 +1975,11 @@ export function formatShipAudit(audit: ShipAudit): string {
   line("     sortie cost. ShareCfg ship_data_breakout is an empty stub, so MrLar is");
   line("     the only source and there is no conflict to reconcile.");
   line();
-  line("  3. Derive APPLIED ship state for a selected limit-break + retrofit state.");
-  line("     The retrofit deltas are now normalized (above) but nothing applies them.");
-  line("     The next slice is a pure function — (ship, lbStage, retrofitNodes) -> the");
-  line("     ship as it actually is — layering the deltas over one coherent stage.");
-  line("     It must resolve, EXPLICITLY: whether a node's `coins` is per-stage or");
-  line("     per-node, how a hull change re-derives `formationSide`, and what the");
-  line("     `retro.stats` REBASE (not a bonus) means for a converted hull.");
+  line("  3. Start Advisor v0 on top of `shipAtAppliedState()` — NOT on the legacy");
+  line("     top-level fields. Applied Ship State v0 (above) is the safe input: one");
+  line("     coherent limit-break stage, with or without the full retrofit. Anything");
+  line("     that scores a ship off `baseStats` + `equipmentSlots` is scoring a ship");
+  line("     that does not exist.");
   line();
   line("  Deliberately NOT next: stat GROWTH projection. The coefficients exist");
   line("  (MrLar stats[].scaling), but the level formula that consumes them is in NO");

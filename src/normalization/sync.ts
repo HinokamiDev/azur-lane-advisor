@@ -4,6 +4,7 @@ import { loadSources } from "./loaders.ts";
 import {
   normalizeAugments,
   normalizeEquipment,
+  normalizeHullTypes,
   normalizeShips,
   normalizeSkills,
   validateReferences,
@@ -42,6 +43,10 @@ export async function sync(options: SyncOptions): Promise<SyncSummary> {
 
   log("loading upstream sources");
   const sources = loadSources(root);
+
+  log("normalizing hull types");
+  const hulls = normalizeHullTypes(sources);
+  log(`  hull types: ${hulls.length} (${hulls.filter((h) => h.formationSide === "unsupported").length} with no fleet side)`);
 
   log("normalizing ships");
   const shipRes = normalizeShips(sources);
@@ -98,6 +103,11 @@ export async function sync(options: SyncOptions): Promise<SyncSummary> {
   push("equipment.json", equipRes.equipment);
   push("skills.json", skillRes.skills);
   push("augments.json", augRes.augments);
+  // The hull catalog. Its reason for existing is `formationSide`: a retrofit can
+  // CHANGE a ship's hull, and re-deriving the side then needs a hull-keyed
+  // lookup that the ship corpus cannot provide (no ship has `ddgv` as a base
+  // hull). Source-backed, so nothing has to infer a side from a hull code.
+  push("hulls.json", hulls);
 
   // Indexes
   push("indexes/ship-by-name.json", buildNameIndex(shipRes.ships));
