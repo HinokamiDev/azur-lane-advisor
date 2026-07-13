@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
-import { Equipment, Ship, Skill } from "../normalization/schemas.ts";
+import { Equipment, HullType, Ship, Skill } from "../normalization/schemas.ts";
 import type { FormationSide } from "../normalization/schemas.ts";
 import { EQUIPMENT_TYPES, HULL_TYPES } from "../normalization/catalogs.ts";
 import { lookup } from "../normalization/lookup.ts";
@@ -105,7 +105,56 @@ export interface MasterData {
   /** Null when the id is not in current master data — personal copies are still kept. */
   getEquipment(equipmentId: string): MasterEquipmentView | null;
   allEquipment(): readonly MasterEquipmentView[];
+
+  /* -- raw records -------------------------------------------------------- *
+   *
+   * `MasterShipView` is a FLATTENED view, and its `skills` / `slots` come from
+   * the ship's LEGACY top-level fields — which carry a mixed limit-break basis.
+   * That is fine for the Dock and for loadouts, which are basis-independent, but
+   * it is NOT safe to score off.
+   *
+   * These accessors hand back the untouched normalized records so that a
+   * consumer (the advisor) can go through `shipAtAppliedState()` instead.
+   */
+
+  /** The untouched normalized ship. Null when the id is not in master data. */
+  getShipRecord(shipId: string): Ship | null;
+  /** Every normalized ship. Used to derive corpus-relative scoring references. */
+  allShipRecords(): readonly Ship[];
+  /** The untouched normalized skill, by its STRING id. */
+  getSkillRecord(skillId: string): Skill | null;
+  /** The hull catalog — needed to re-derive `formationSide` after a retrofit. */
+  hullTypes(): readonly HullType[];
+  /**
+   * The skill-effect coverage ledger, or null when it has not been generated.
+   *
+   * Optional by design: the advisor still produces recommendations without it,
+   * and reports its coverage confidence as `unknown` rather than pretending.
+   */
+  skillCoverage(): readonly SkillCoverageEntry[] | null;
 }
+
+/**
+ * One clause of the skill-effect coverage ledger, as the advisor reads it.
+ *
+ * A structural subset of the generated report — only the fields a consumer needs
+ * to judge how much of a skill we actually understand.
+ */
+export interface SkillCoverageEntry {
+  readonly skillId: string;
+  readonly disposition: "accepted" | "deferred-known" | "unclassified";
+}
+
+const SkillCoverageReport = z.object({
+  entries: z.array(
+    z
+      .object({
+        skillId: z.string(),
+        disposition: z.enum(["accepted", "deferred-known", "unclassified"]),
+      })
+      .loose(),
+  ),
+});
 
 function hullCodes(ids: readonly number[]): string[] {
   return ids.map((id) => HULL_TYPES[id] ?? String(id));
@@ -207,10 +256,49 @@ export function loadMasterData(projectRoot: string): MasterData {
   const equipmentById = new Map(equipment.map((e) => [e.id, equipmentView(e)]));
   const equipmentSorted = [...equipmentById.values()].sort((a, b) => a.id.localeCompare(b.id));
 
+  // The hull catalog is required for a retrofit hull change to re-derive
+  // `formationSide`. It is loaded lazily and tolerated as empty: a consumer that
+  // never asks for retrofit `full` never needs it.
+  const hullsPath = resolve(root, "hulls.json");
+  const hulls: HullType[] = existsSync(hullsPath)
+    ? z.array(HullType).parse(JSON.parse(readFileSync(hullsPath, "utf8")))
+    : [];
+
+  // Optional. A missing ledger means "we do not know how well we understand
+  // these skills" — which is reported as `unknown` confidence, never as good.
+  const coveragePath = resolve(root, "reports/skill-effect-coverage.json");
+  let coverage: SkillCoverageEntry[] | null = null;
+  if (existsSync(coveragePath)) {
+    const parsed = SkillCoverageReport.safeParse(
+      JSON.parse(readFileSync(coveragePath, "utf8")),
+    );
+    if (parsed.success) {
+      coverage = parsed.data.entries.map((e) => ({
+        skillId: e.skillId,
+        disposition: e.disposition,
+      }));
+    }
+  }
+
   return {
     getShip(shipId) {
       const s = shipsById.get(shipId);
       return s ? shipView(s, skillsById) : null;
+    },
+    getShipRecord(shipId) {
+      return shipsById.get(shipId) ?? null;
+    },
+    allShipRecords() {
+      return ships;
+    },
+    getSkillRecord(skillId) {
+      return skillsById.get(skillId) ?? null;
+    },
+    hullTypes() {
+      return hulls;
+    },
+    skillCoverage() {
+      return coverage;
     },
     searchShips(query) {
       const result = lookup(projectRoot, "ship", query);

@@ -13,6 +13,7 @@ import {
 import { slotLabel } from "../account/compatibility.ts";
 import { positionLabel, type FleetPosition } from "../fleet/formation.ts";
 import { AccountService } from "../account/service.ts";
+import { analyzeFleets, analyzeOneFleet } from "../advisor/advisor.ts";
 import { resolveAccountPath } from "../account/storage.ts";
 import type { DockShip, EquipmentCopy, FieldChange, HistoryEntry } from "../account/schemas.ts";
 import { AssetResolver } from "../assets/resolver.ts";
@@ -30,6 +31,8 @@ import {
   ApiAssignRequest,
   ApiAssignShipRequest,
   ApiConfirmRequest,
+  ApiAdvisorFleetDetailResponse,
+  ApiAdvisorFleetListResponse,
   ApiCreateFleetRequest,
   ApiProgressRequest,
   ApiRenameFleetRequest,
@@ -507,6 +510,47 @@ export class AccountApi {
       await service.init();
     }
     return service;
+  }
+
+  // ---------- advisor v0 (READ-ONLY) ----------
+  //
+  // These endpoints read the account document and derive an analysis. They never
+  // write: they deliberately use `service.load()` rather than `#fleetService()`,
+  // which would CREATE the account file. Reading advice must not have a side
+  // effect on the thing being advised about.
+
+  /** GET /api/advisor/fleets — no account file is a normal, empty response. */
+  async advisorFleets(): Promise<ApiResult> {
+    const { service, storage } = this.#service();
+    if (!(await storage.exists())) {
+      const body: ApiAdvisorFleetListResponse = { fleets: [] };
+      return { status: 200, body };
+    }
+    const doc = await service.load();
+    // Parsed rather than cast: the response is validated against the same schema
+    // the browser validates it with, so a drift in the advisor's shape fails here
+    // rather than in the UI.
+    const body: ApiAdvisorFleetListResponse = ApiAdvisorFleetListResponse.parse({
+      fleets: analyzeFleets(doc, this.#masterData()),
+    });
+    return { status: 200, body };
+  }
+
+  /** GET /api/advisor/fleets/:fleetId */
+  async advisorFleet(fleetId: string): Promise<ApiResult> {
+    const { service, storage } = this.#service();
+    if (!(await storage.exists())) {
+      throw new AccountError("fleet-not-found", `Fleet ${fleetId} does not exist.`);
+    }
+    const doc = await service.load();
+    const analysis = analyzeOneFleet(doc, this.#masterData(), fleetId);
+    if (analysis === null) {
+      throw new AccountError("fleet-not-found", `Fleet ${fleetId} does not exist.`);
+    }
+    const body: ApiAdvisorFleetDetailResponse = ApiAdvisorFleetDetailResponse.parse({
+      advisor: analysis,
+    });
+    return { status: 200, body };
   }
 
   /** GET /api/fleets */

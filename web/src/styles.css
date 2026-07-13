@@ -2135,3 +2135,210 @@ body {
     top: 1rem;
   }
 }
+
+/* ---------------------------------------------------------------------------
+ * Advisor v0.
+ *
+ * Deliberately plain: the value is the REASONING, not the chrome. Single column
+ * at every width, so 375px needs no special case and nothing can overflow
+ * horizontally.
+ * ------------------------------------------------------------------------- */
+
+.advisor {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 100%;
+}
+
+.advisor__preamble {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--navy-800);
+  color: var(--text-dim);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.advisor__fleet {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--navy-800);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.advisor__fleethead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.advisor__fleetname {
+  margin: 0;
+  font-size: 17px;
+}
+
+.advisor__summary,
+.advisor__empty,
+.advisor__none,
+.advisor__assignedlabel,
+.advisor__candlabel {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-dim);
+}
+
+.advisor__candlabel,
+.advisor__assignedlabel {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.advisor__position {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.advisor__poshead {
+  margin: 0;
+  font-size: 15px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.advisor__candidates {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.advisor__candidate {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.advisor__candhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.advisor__candname {
+  margin: 0;
+  font-size: 15px;
+  /* A long ship name must wrap, never push the card sideways. */
+  overflow-wrap: anywhere;
+}
+
+.advisor__score {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.advisor__meta {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.advisor__confidence {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.advisor__confidence--high { color: #6ee7a8; }
+.advisor__confidence--medium { color: #f2c94c; }
+.advisor__confidence--low { color: #f2994a; }
+.advisor__confidence--unknown { color: var(--text-dim); }
+
+.advisor__why {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.advisor__why li {
+  overflow-wrap: anywhere;
+}
+
+.advisor__breakdown summary,
+.advisor__assumptions summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.advisor__scores {
+  margin: 8px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.advisor__scorerow {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  border-bottom: 1px dashed var(--line);
+  padding-bottom: 3px;
+}
+
+.advisor__scorerow dt { color: var(--text-dim); }
+.advisor__scorerow dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+.advisor__assumptions ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+.advisor__warnings {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.advisor__warning {
+  font-size: 12px;
+  color: var(--text-dim);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.advisor__warncode {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}

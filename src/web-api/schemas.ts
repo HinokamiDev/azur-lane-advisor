@@ -449,3 +449,90 @@ export const ApiAssignShipRequest = z.object({
   shipId: z.string().min(1),
 });
 export type ApiAssignShipRequest = z.infer<typeof ApiAssignShipRequest>;
+
+/* ---------------------------------------------------------------------------
+ * Advisor v0 — READ-ONLY.
+ *
+ * Everything here is DERIVED at request time from master data plus the account
+ * document. Nothing in this shape is stored in the account file, and no advisor
+ * endpoint writes.
+ * ------------------------------------------------------------------------- */
+
+export const ApiAdvisorConfidence = z.enum(["high", "medium", "low", "unknown"]);
+export type ApiAdvisorConfidence = z.infer<typeof ApiAdvisorConfidence>;
+
+export const ApiAdvisorWarning = z.object({
+  code: z.string().min(1),
+  message: z.string().min(1),
+});
+export type ApiAdvisorWarning = z.infer<typeof ApiAdvisorWarning>;
+
+/** The score in visible parts. Never one opaque number. */
+export const ApiAdvisorScoreBreakdown = z.object({
+  compatibilityScore: z.number(),
+  levelScore: z.number(),
+  appliedStatScore: z.number(),
+  loadoutScore: z.number(),
+  selfBuffScore: z.number(),
+  supportBuffScore: z.number(),
+  receivedBuffScore: z.number(),
+  coverageConfidence: ApiAdvisorConfidence,
+  totalScore: z.number(),
+});
+export type ApiAdvisorScoreBreakdown = z.infer<typeof ApiAdvisorScoreBreakdown>;
+
+export const ApiAdvisorLoadoutSummary = z.object({
+  equippedSlots: z.number().int().nonnegative(),
+  totalSlots: z.number().int().nonnegative(),
+  enhancements: z.array(z.number().int().nonnegative()),
+});
+export type ApiAdvisorLoadoutSummary = z.infer<typeof ApiAdvisorLoadoutSummary>;
+
+export const ApiAdvisorCandidate = z.object({
+  shipId: z.string().min(1),
+  name: z.string().min(1),
+  hullType: z.string().min(1),
+  formationSide: z.string().min(1),
+  level: z.number().int().nullable(),
+  /** The applied state the score was computed from. v0 always ASSUMES these. */
+  retrofitMode: z.enum(["none", "full"]),
+  limitBreakStage: z.string().min(1),
+  loadoutSummary: ApiAdvisorLoadoutSummary,
+  scoreBreakdown: ApiAdvisorScoreBreakdown,
+  totalScore: z.number(),
+  confidence: ApiAdvisorConfidence,
+  /** Why this candidate appears. Never empty. */
+  explanation: z.array(z.string()),
+  warnings: z.array(ApiAdvisorWarning),
+});
+export type ApiAdvisorCandidate = z.infer<typeof ApiAdvisorCandidate>;
+
+export const ApiAdvisorPosition = z.object({
+  positionId: z.string().min(1),
+  side: z.enum(["main", "vanguard"]),
+  isFlagship: z.boolean(),
+  assigned: ApiAdvisorCandidate.nullable(),
+  candidates: z.array(ApiAdvisorCandidate),
+  warnings: z.array(ApiAdvisorWarning),
+});
+export type ApiAdvisorPosition = z.infer<typeof ApiAdvisorPosition>;
+
+export const ApiAdvisorFleet = z.object({
+  fleetId: z.string().min(1),
+  name: z.string().min(1),
+  status: z.string().min(1),
+  filledPositions: z.number().int().nonnegative(),
+  missingPositions: z.array(z.string()),
+  unresolvedMembers: z.array(z.string()),
+  positionAnalyses: z.array(ApiAdvisorPosition),
+  fleetWarnings: z.array(ApiAdvisorWarning),
+  /** The assumptions v0 made, stated plainly rather than hidden in the score. */
+  assumptions: z.array(z.string()),
+});
+export type ApiAdvisorFleet = z.infer<typeof ApiAdvisorFleet>;
+
+export const ApiAdvisorFleetListResponse = z.object({ fleets: z.array(ApiAdvisorFleet) });
+export type ApiAdvisorFleetListResponse = z.infer<typeof ApiAdvisorFleetListResponse>;
+
+export const ApiAdvisorFleetDetailResponse = z.object({ advisor: ApiAdvisorFleet });
+export type ApiAdvisorFleetDetailResponse = z.infer<typeof ApiAdvisorFleetDetailResponse>;

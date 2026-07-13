@@ -10,6 +10,7 @@ import { ShipCard } from "./components/ShipCard.tsx";
 import { ShipDetailPanel } from "./components/ShipDetailPanel.tsx";
 import { EquipmentCatalog } from "./components/EquipmentCatalog.tsx";
 import { FleetsView } from "./components/FleetsView.tsx";
+import { AdvisorView } from "./components/AdvisorView.tsx";
 
 type CatalogState =
   | { status: "loading" }
@@ -28,6 +29,7 @@ export function App(): React.JSX.Element {
    *  switching tabs never loses a catalog's search state or an open fleet. */
   const [equipmentVisited, setEquipmentVisited] = useState(false);
   const [fleetsVisited, setFleetsVisited] = useState(false);
+  const [advisorVisited, setAdvisorVisited] = useState(false);
 
   const [catalog, setCatalog] = useState<CatalogState>({ status: "loading" });
   const [account, setAccount] = useState<AccountState>({ status: "loading" });
@@ -102,6 +104,7 @@ export function App(): React.JSX.Element {
   const switchView = (next: View): void => {
     if (next === "equipment") setEquipmentVisited(true);
     if (next === "fleets") setFleetsVisited(true);
+    if (next === "advisor") setAdvisorVisited(true);
     setView(next);
   };
 
@@ -224,6 +227,13 @@ export function App(): React.JSX.Element {
         {fleetsVisited ? (
           <div hidden={view !== "fleets"}>
             <FleetsView aliases={aliasLookup} />
+          </div>
+        ) : null}
+
+        {/* Read-only: the advisor analyzes the saved fleets, it never edits them. */}
+        {advisorVisited ? (
+          <div hidden={view !== "advisor"}>
+            <AdvisorView />
           </div>
         ) : null}
       </main>

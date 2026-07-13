@@ -54,6 +54,26 @@ Implemented:
   **Partial retrofit node selection is not supported** — a node's stat effect
   exists upstream only as prose. Measure it with `npm run ships:audit`; see
   [docs/ship-data-inventory.md](docs/ship-data-inventory.md).
+- **Advisor v0** (`src/advisor/`, Advisor tab, `GET /api/advisor/fleets`) — an
+  **explainable heuristic**, *not an optimizer*. It answers "what should I improve
+  in my saved fleets?": which positions are empty, which assigned ships look
+  underbuilt, and which Dock ships are good candidates for a position **and why**.
+  - It reads every progression-sensitive fact through **Applied Ship State**
+    (`shipAtAppliedState()`), never the legacy mixed-basis top-level fields.
+  - The Dock records no limit-break or retrofit state, so v0 **assumes** max limit
+    break and no retrofit, and says so on every recommendation
+    (`progression-assumed`) rather than passing the assumption off as your real
+    progression.
+  - The score is always shown **in named parts** (applied stats, level, loadout,
+    self/support/received buffs), never as one opaque number.
+  - **Equipment is scored on readiness only** — how many slots are filled. v0 does
+    not model what the equipment *does*: no DPS, no best-in-slot ranking.
+  - Only **accepted** inferred skill effects add score. **Deferred or unclassified**
+    effects add nothing and *lower confidence* (`high` / `medium` / `low` /
+    `unknown`), so a ship may be better than it scores.
+  - **Read-only.** It never mutates the Dock, fleets, loadouts or equipment, and
+    it will not even create the account file.
+  - Not implemented: automatic fleet generation, optimization, tier lists.
 - **Surface fleet formation rules** (`src/fleet/formation.ts`) — the domain
   foundation only. See [Fleet formation](#fleet-formation).
 - **Saved manual fleet templates** — fleet CRUD and position assignment in the
@@ -64,7 +84,9 @@ Implemented:
 Not yet implemented:
 
 - Submarine fleet building.
-- Fleet scoring, optimization, recommendations, automatic fleet generation.
+- Fleet optimization and automatic fleet generation. (Advisor v0 *recommends*
+  and *explains*; it does not search for an optimal fleet.)
+- Equipment damage / DPS math and best-in-slot equipment ranking.
 - Augment, retrofit, affinity, oath, and duplicate-ship tracking.
 - Account screenshot import, OCR.
 - Recommendation logic and tier lists.

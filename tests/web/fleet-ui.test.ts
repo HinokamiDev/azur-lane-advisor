@@ -146,9 +146,11 @@ async function seedDock(): Promise<void> {
  * ------------------------------------------------------------------------- */
 
 describe("navigation", () => {
-  it("renders three top-level tabs: Ships, Equipment, Fleets", () => {
-    expect(VIEWS.map((v) => v.id)).toEqual(["ships", "equipment", "fleets"]);
-    expect(VIEWS.map((v) => v.label)).toEqual(["Ships", "Equipment", "Fleets"]);
+  it("renders the top-level tabs, with Fleets still third", () => {
+    // Advisor was appended as a fourth tab; the first three keep their order, so
+    // nothing a user already knew how to reach has moved.
+    expect(VIEWS.map((v) => v.id)).toEqual(["ships", "equipment", "fleets", "advisor"]);
+    expect(VIEWS.map((v) => v.label)).toEqual(["Ships", "Equipment", "Fleets", "Advisor"]);
   });
 
   it("gives every view a header context", () => {

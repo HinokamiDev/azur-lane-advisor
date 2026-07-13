@@ -142,6 +142,25 @@ export function accountApiPlugin(projectRoot: string): Plugin {
       return;
     }
 
+    // ---- advisor v0 (READ-ONLY) ----
+    //
+    // GET only. Reading advice must never have a side effect on the account it
+    // is advising about. The collection route is an exact match and the detail
+    // route carries an extra segment, so neither can shadow the other.
+
+    if (path === `${API_BASE}/advisor/fleets` && method === "GET") {
+      const r = await api.advisorFleets();
+      sendJson(res, r.status, r.body);
+      return;
+    }
+
+    const advisorFleet = /^\/api\/advisor\/fleets\/([^/]+)$/.exec(path);
+    if (advisorFleet && method === "GET") {
+      const r = await api.advisorFleet(decodeURIComponent(advisorFleet[1]!));
+      sendJson(res, r.status, r.body);
+      return;
+    }
+
     // ---- saved fleets ----
     //
     // Ordered most-specific first. The collection route is an exact match, and

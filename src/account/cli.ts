@@ -163,6 +163,11 @@ function lazyMaster(projectRoot: string): MasterData {
     searchShips: (q) => get().searchShips(q),
     getEquipment: (id) => get().getEquipment(id),
     allEquipment: () => get().allEquipment(),
+    getShipRecord: (id) => get().getShipRecord(id),
+    allShipRecords: () => get().allShipRecords(),
+    getSkillRecord: (id) => get().getSkillRecord(id),
+    hullTypes: () => get().hullTypes(),
+    skillCoverage: () => get().skillCoverage(),
   };
 }
 
