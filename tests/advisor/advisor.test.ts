@@ -7,6 +7,10 @@ import type { AccountDocument, DockShip, SavedFleet } from "../../src/account/sc
 import { analyzeFleet, analyzeFleets, advisorContext } from "../../src/advisor/advisor.ts";
 import { evaluateCandidate, buildStatReferences } from "../../src/advisor/scoring.ts";
 import type { AdvisorCandidate } from "../../src/advisor/types.ts";
+import {
+  isLevelProjectionAvailable,
+  LEVEL_FORMULA,
+} from "../../src/normalization/level-formula.ts";
 
 /**
  * Advisor v0, against real master data and a synthetic in-memory account.
@@ -73,6 +77,14 @@ function doc(options: DocOptions = {}): AccountDocument {
 }
 
 const analyze = (d: AccountDocument) => analyzeFleets(d, master)[0]!;
+
+/**
+ * Everything the advisor recommends for a position: the single primary plus its
+ * runners-up. Most assertions below are about the recommended SET, not about
+ * which of them is the primary.
+ */
+const recs = (p: { primaryCandidate: AdvisorCandidate | null; alternativeCandidates: readonly AdvisorCandidate[] }) =>
+  [...(p.primaryCandidate === null ? [] : [p.primaryCandidate]), ...p.alternativeCandidates];
 const positionOf = (d: AccountDocument, positionId: string) =>
   analyze(d).positionAnalyses.find((p) => p.positionId === positionId)!;
 
@@ -85,8 +97,10 @@ const FULL_DOCK = [
 
 describe("advisor — applied state, not the legacy fields", () => {
   it("scores from the applied max-limit-break stats, not ship.baseStats", () => {
-    const p = positionOf(doc({ ships: [dockShip(ENTERPRISE, 120)] }), "main-flagship");
-    const candidate = p.candidates[0]!;
+    // Primaries are claimed in canonical position order, so the only main-fleet
+    // ship in the Dock lands on the FIRST main position, not the flagship.
+    const p = positionOf(doc({ ships: [dockShip(ENTERPRISE, 120)] }), "main-wing-1");
+    const candidate = recs(p)[0]!;
     expect(candidate.shipId).toBe(ENTERPRISE);
 
     const record = master.getShipRecord(ENTERPRISE)!;
@@ -102,7 +116,7 @@ describe("advisor — applied state, not the legacy fields", () => {
 
   it("declares the progression it ASSUMED rather than pretending to know it", () => {
     const analysis = analyze(doc({ ships: [dockShip(ENTERPRISE, 120)] }));
-    const candidate = analysis.positionAnalyses.find((p) => p.side === "main")!.candidates[0]!;
+    const candidate = recs(analysis.positionAnalyses.find((p) => p.side === "main")!)[0]!;
     expect(candidate.warnings.map((w) => w.code)).toContain("progression-assumed");
     expect(analysis.assumptions.join(" ")).toContain("ASSUMPTIONS, not your real progression");
   });
@@ -110,8 +124,9 @@ describe("advisor — applied state, not the legacy fields", () => {
   it("never produces NaN, and keeps sparse stats sparse", () => {
     // Enterprise is a carrier: she has `avi` and NO `fp`. An absent stat must
     // stay absent — a zero would be a lie, and would drag her score down.
-    const p = positionOf(doc({ ships: [...FULL_DOCK] }), "main-flagship");
-    for (const candidate of p.candidates) {
+    const d = doc({ ships: [...FULL_DOCK] });
+    const all = analyze(d).positionAnalyses.flatMap((p) => recs(p));
+    for (const candidate of all) {
       for (const value of Object.values(candidate.appliedStats ?? {})) {
         expect(Number.isNaN(value as number)).toBe(false);
       }
@@ -120,7 +135,7 @@ describe("advisor — applied state, not the legacy fields", () => {
       }
       expect(Number.isNaN(candidate.totalScore)).toBe(false);
     }
-    const enterprise = p.candidates.find((c) => c.shipId === ENTERPRISE)!;
+    const enterprise = all.find((c) => c.shipId === ENTERPRISE)!;
     expect("fp" in (enterprise.appliedStats ?? {})).toBe(false);
     expect(enterprise.appliedStats?.["avi"]).toBeGreaterThan(0);
     // A carrier is still a strong main-fleet candidate despite having no `fp`.
@@ -134,26 +149,37 @@ describe("advisor — compatibility", () => {
     // not stand in the main fleet.
     const d = doc({ ships: [dockShip(U81, 100), dockShip(BELFAST, 100), dockShip(WARSPITE, 100)] });
     for (const p of analyze(d).positionAnalyses) {
-      expect(p.candidates.map((c) => c.shipId)).not.toContain(U81);
+      expect(recs(p).map((c) => c.shipId)).not.toContain(U81);
       if (p.side === "main") {
-        expect(p.candidates.map((c) => c.shipId)).not.toContain(BELFAST);
-        expect(p.candidates.every((c) => c.formationSide === "main")).toBe(true);
+        expect(recs(p).map((c) => c.shipId)).not.toContain(BELFAST);
+        expect(recs(p).every((c) => c.formationSide === "main")).toBe(true);
       } else {
-        expect(p.candidates.map((c) => c.shipId)).not.toContain(WARSPITE);
-        expect(p.candidates.every((c) => c.formationSide === "vanguard")).toBe(true);
+        expect(recs(p).map((c) => c.shipId)).not.toContain(WARSPITE);
+        expect(recs(p).every((c) => c.formationSide === "vanguard")).toBe(true);
       }
     }
   });
 
-  it("gives every empty position up to 5 compatible candidates", () => {
+  it("gives an empty position a primary plus up to 4 runners-up", () => {
     const d = doc({ ships: [...FULL_DOCK] });
-    for (const p of analyze(d).positionAnalyses) {
+    const analysis = analyze(d);
+    for (const p of analysis.positionAnalyses) {
       expect(p.assigned).toBeNull();
-      expect(p.candidates.length).toBeGreaterThan(0);
-      expect(p.candidates.length).toBeLessThanOrEqual(5);
+      // primary + up to 4 runners-up.
+      expect(recs(p).length).toBeLessThanOrEqual(5);
+      expect(p.alternativeCandidates.length).toBeLessThanOrEqual(4);
       expect(p.warnings.map((w) => w.code)).toContain("fleet-incomplete");
     }
-    expect(analyze(d).missingPositions).toHaveLength(6);
+    expect(analysis.missingPositions).toHaveLength(6);
+
+    // The Dock holds 2 main-eligible and 2 vanguard-eligible ships for 3 + 3
+    // slots. Because a primary is CLAIMED, the third slot on each side honestly
+    // has nobody left — rather than repeating a ship already recommended.
+    const mainPrimaries = analysis.positionAnalyses
+      .filter((p) => p.side === "main")
+      .map((p) => p.primaryCandidate?.shipId ?? null);
+    expect(mainPrimaries.filter((id) => id !== null)).toHaveLength(2);
+    expect(mainPrimaries[2]).toBeNull();
   });
 });
 
@@ -180,10 +206,10 @@ describe("advisor — assigned ships and exclusion", () => {
     // other main positions — the fleet could not actually use her twice.
     for (const p of analyze(d).positionAnalyses) {
       if (p.positionId === "main-flagship") continue;
-      expect(p.candidates.map((c) => c.shipId)).not.toContain(ENTERPRISE);
+      expect(recs(p).map((c) => c.shipId)).not.toContain(ENTERPRISE);
     }
     // Warspite, who is NOT in the fleet, is still offered.
-    expect(positionOf(d, "main-wing-1").candidates.map((c) => c.shipId)).toContain(WARSPITE);
+    expect(recs(positionOf(d, "main-wing-1")).map((c) => c.shipId)).toContain(WARSPITE);
   });
 
   it("offers at most 3 alternatives, and only ones that score HIGHER", () => {
@@ -194,8 +220,8 @@ describe("advisor — assigned ships and exclusion", () => {
     });
     const p = positionOf(d, "vanguard-lead");
     expect(p.assigned!.shipId).toBe(AYANAMI);
-    expect(p.candidates.length).toBeLessThanOrEqual(3);
-    for (const c of p.candidates) {
+    expect(recs(p).length).toBeLessThanOrEqual(3);
+    for (const c of recs(p)) {
       expect(c.totalScore).toBeGreaterThan(p.assigned!.totalScore);
     }
   });
@@ -232,8 +258,8 @@ describe("advisor — loadout readiness", () => {
       "vanguard-lead",
     );
 
-    const before = bare.candidates[0]!;
-    const after = equipped.candidates[0]!;
+    const before = recs(bare)[0]!;
+    const after = recs(equipped)[0]!;
     expect(before.loadoutSummary.equippedSlots).toBe(0);
     expect(after.loadoutSummary.equippedSlots).toBe(2);
     expect(after.scoreBreakdown.loadoutScore).toBeGreaterThan(
@@ -251,7 +277,7 @@ describe("advisor — loadout readiness", () => {
 describe("advisor — accepted skill effects", () => {
   const candidateFor = (shipId: string, positionId: string): AdvisorCandidate => {
     const p = positionOf(doc({ ships: [dockShip(shipId, 100)] }), positionId);
-    return p.candidates.find((c) => c.shipId === shipId)!;
+    return recs(p).find((c) => c.shipId === shipId)!;
   };
 
   it("counts an accepted SELF stat-buff into selfBuffScore", () => {
@@ -279,7 +305,7 @@ describe("advisor — accepted skill effects", () => {
       ships: [dockShip(FLETCHER, 100), dockShip(AYANAMI, 100)],
       members: [{ positionId: "vanguard-middle", shipId: AYANAMI }],
     });
-    const helped = positionOf(withDD, "vanguard-lead").candidates.find(
+    const helped = recs(positionOf(withDD, "vanguard-lead")).find(
       (c) => c.shipId === FLETCHER,
     )!;
     expect(helped.scoreBreakdown.supportBuffScore).toBeGreaterThan(0);
@@ -290,7 +316,7 @@ describe("advisor — accepted skill effects", () => {
       ships: [dockShip(FLETCHER, 100), dockShip(BELFAST, 100)],
       members: [{ positionId: "vanguard-middle", shipId: BELFAST }],
     });
-    const unhelped = positionOf(withCL, "vanguard-lead").candidates.find(
+    const unhelped = recs(positionOf(withCL, "vanguard-lead")).find(
       (c) => c.shipId === FLETCHER,
     )!;
     expect(unhelped.scoreBreakdown.supportBuffScore).toBe(0);
@@ -306,7 +332,7 @@ describe("advisor — accepted skill effects", () => {
       ships: [dockShip(AYANAMI, 100), dockShip(INGRAHAM, 100)],
       members: [{ positionId: "vanguard-middle", shipId: INGRAHAM }],
     });
-    const ayanami = positionOf(d, "vanguard-lead").candidates.find((c) => c.shipId === AYANAMI)!;
+    const ayanami = recs(positionOf(d, "vanguard-lead")).find((c) => c.shipId === AYANAMI)!;
     expect(ayanami.scoreBreakdown.receivedBuffScore).toBeGreaterThan(0);
     expect(ayanami.explanation.some((e) => e.includes("receives an accepted buff"))).toBe(true);
   });
@@ -315,7 +341,7 @@ describe("advisor — accepted skill effects", () => {
 describe("advisor — coverage confidence", () => {
   it("lowers confidence for deferred / unclassified clauses WITHOUT adding score", () => {
     const d = doc({ ships: [...FULL_DOCK, dockShip(LAFFEY, 100)] });
-    const all = analyze(d).positionAnalyses.flatMap((p) => p.candidates);
+    const all = analyze(d).positionAnalyses.flatMap((p) => recs(p));
     expect(all.length).toBeGreaterThan(0);
 
     for (const c of all) {
@@ -340,8 +366,7 @@ describe("advisor — coverage confidence", () => {
   });
 
   it("surfaces an unclassified clause as an explicit low-confidence warning", () => {
-    const belfast = positionOf(doc({ ships: [dockShip(BELFAST, 100)] }), "vanguard-lead")
-      .candidates[0]!;
+    const belfast = recs(positionOf(doc({ ships: [dockShip(BELFAST, 100)] }), "vanguard-lead"))[0]!;
     expect(belfast.confidence).toBe("low");
     const warning = belfast.warnings.find((w) => w.code === "skill-effects-unclassified")!;
     expect(warning.message).toContain("add no score");
@@ -376,8 +401,7 @@ describe("advisor — coverage confidence", () => {
 
 describe("advisor — missing data and determinism", () => {
   it("warns when the Dock has no level, and uses a neutral score, not zero", () => {
-    const c = positionOf(doc({ ships: [dockShip(BELFAST, null)] }), "vanguard-lead")
-      .candidates[0]!;
+    const c = recs(positionOf(doc({ ships: [dockShip(BELFAST, null)] }), "vanguard-lead"))[0]!;
     expect(c.level).toBeNull();
     expect(c.warnings.map((w) => w.code)).toContain("level-unknown");
     expect(c.scoreBreakdown.levelScore).toBe(50);
@@ -421,5 +445,130 @@ describe("advisor — missing data and determinism", () => {
     );
     expect(analysis.positionAnalyses).toHaveLength(6);
     expect(analysis.status).toBe("empty");
+  });
+});
+
+describe("advisor — level is a readiness signal, NOT projected stats", () => {
+  it("does not claim level-adjusted stats while no local source states the formula", () => {
+    // The finding this depends on: the growth coefficients are local, the FORMULA
+    // is not. See src/normalization/level-formula.ts.
+    expect(isLevelProjectionAvailable()).toBe(false);
+    expect(LEVEL_FORMULA).toBeNull();
+
+    const c = recs(positionOf(doc({ ships: [dockShip(BELFAST, 80)] }), "vanguard-lead"))[0]!;
+    expect(c.statBasis).toBe("limit-break-stage");
+    expect(c.warnings.map((w) => w.code)).toContain("level-stat-projection-unavailable");
+    expect(c.explanation.join(" ")).toContain(
+      "exact level-adjusted stats are not available from local sources",
+    );
+    // The stat explanation must not imply the stats were level-adjusted.
+    expect(c.explanation.join(" ")).toContain("NOT projected to level");
+
+    // The stats really are the stage's own block, untouched by level.
+    const maxStage = master.getShipRecord(BELFAST)!.limitBreakStages.at(-1)!;
+    expect(c.appliedStats).toEqual(maxStage.stats);
+  });
+
+  it("lets level move ONLY levelScore, never appliedStatScore", () => {
+    const low = recs(positionOf(doc({ ships: [dockShip(BELFAST, 30)] }), "vanguard-lead"))[0]!;
+    const high = recs(positionOf(doc({ ships: [dockShip(BELFAST, 120)] }), "vanguard-lead"))[0]!;
+
+    // Same ship, same limit break: the stats CANNOT differ, because level does
+    // not project them. Only the readiness signal moves.
+    expect(high.appliedStats).toEqual(low.appliedStats);
+    expect(high.scoreBreakdown.appliedStatScore).toBe(low.scoreBreakdown.appliedStatScore);
+    expect(high.scoreBreakdown.levelScore).toBeGreaterThan(low.scoreBreakdown.levelScore);
+    expect(high.totalScore).toBeGreaterThan(low.totalScore);
+  });
+
+  it("states the limitation once for the whole fleet, in assumptions", () => {
+    const analysis = analyze(doc({ ships: [...FULL_DOCK] }));
+    expect(analysis.assumptions.join(" ")).toContain("Exact level-adjusted stats are NOT available");
+    expect(analysis.assumptions.join(" ")).toContain("greedily in position order");
+  });
+});
+
+describe("advisor — unique recommendations", () => {
+  it("never makes the same ship the PRIMARY recommendation for two positions", () => {
+    // Four main-eligible ships, six empty positions. Ranked independently, the
+    // strongest ship used to be recommended into every main slot at once — which
+    // is impossible to act on, because a ship stands in exactly one slot.
+    const d = doc({ ships: [...FULL_DOCK, dockShip(LAFFEY, 100), dockShip(INGRAHAM, 100)] });
+    const analysis = analyze(d);
+
+    const primaries = analysis.positionAnalyses
+      .map((p) => p.primaryCandidate?.shipId)
+      .filter((id): id is string => id !== undefined);
+
+    expect(primaries.length).toBeGreaterThan(1);
+    expect(new Set(primaries).size).toBe(primaries.length);
+  });
+
+  it("never lets an alternative collide with any position's primary", () => {
+    const d = doc({ ships: [...FULL_DOCK, dockShip(LAFFEY, 100), dockShip(INGRAHAM, 100)] });
+    const analysis = analyze(d);
+    const primaries = new Set(
+      analysis.positionAnalyses.flatMap((p) =>
+        p.primaryCandidate === null ? [] : [p.primaryCandidate.shipId],
+      ),
+    );
+    for (const p of analysis.positionAnalyses) {
+      for (const alt of p.alternativeCandidates) {
+        expect(primaries.has(alt.shipId)).toBe(false);
+      }
+    }
+  });
+
+  it("hands out primaries greedily in CANONICAL position order", () => {
+    // Two main-eligible ships, three main slots. Enterprise (lv120) outscores
+    // Warspite (lv100), so the FIRST main position in deployment order takes her.
+    const d = doc({ ships: [dockShip(ENTERPRISE, 120), dockShip(WARSPITE, 100)] });
+    const analysis = analyze(d);
+    const main = analysis.positionAnalyses.filter((p) => p.side === "main");
+
+    expect(main.map((p) => p.positionId)).toEqual([
+      "main-wing-1",
+      "main-flagship",
+      "main-wing-2",
+    ]);
+    expect(main[0]!.primaryCandidate!.shipId).toBe(ENTERPRISE);
+    expect(main[1]!.primaryCandidate!.shipId).toBe(WARSPITE);
+    // Only two main ships exist, so the third slot has nobody left to recommend.
+    expect(main[2]!.primaryCandidate).toBeNull();
+    expect(main[2]!.alternativeCandidates).toEqual([]);
+  });
+
+  it("still excludes ships already assigned in the fleet", () => {
+    const d = doc({
+      ships: [...FULL_DOCK],
+      members: [{ positionId: "main-flagship", shipId: ENTERPRISE }],
+    });
+    const analysis = analyze(d);
+    for (const p of analysis.positionAnalyses) {
+      expect(recs(p).map((c) => c.shipId)).not.toContain(ENTERPRISE);
+    }
+    // A filled position recommends nobody as PRIMARY — it already has a ship.
+    const flagship = analysis.positionAnalyses.find((p) => p.positionId === "main-flagship")!;
+    expect(flagship.primaryCandidate).toBeNull();
+    expect(flagship.assigned!.shipId).toBe(ENTERPRISE);
+  });
+
+  it("keeps occupied-position alternatives working, and only higher-scoring", () => {
+    const d = doc({
+      ships: [...FULL_DOCK],
+      members: [{ positionId: "vanguard-lead", shipId: AYANAMI }],
+    });
+    const p = positionOf(d, "vanguard-lead");
+    expect(p.assigned!.shipId).toBe(AYANAMI);
+    expect(p.primaryCandidate).toBeNull();
+    expect(p.alternativeCandidates.length).toBeLessThanOrEqual(3);
+    for (const alt of p.alternativeCandidates) {
+      expect(alt.totalScore).toBeGreaterThan(p.assigned!.totalScore);
+    }
+  });
+
+  it("is deterministic across runs", () => {
+    const d = doc({ ships: [...FULL_DOCK, dockShip(LAFFEY, 100), dockShip(INGRAHAM, 100)] });
+    expect(JSON.stringify(analyze(d))).toBe(JSON.stringify(analyze(d)));
   });
 });

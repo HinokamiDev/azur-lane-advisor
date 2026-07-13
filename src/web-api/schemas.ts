@@ -497,6 +497,12 @@ export const ApiAdvisorCandidate = z.object({
   /** The applied state the score was computed from. v0 always ASSUMES these. */
   retrofitMode: z.enum(["none", "full"]),
   limitBreakStage: z.string().min(1),
+  /**
+   * What the scored stats ARE. `limit-break-stage` means they are the stage's
+   * own stats, NOT projected to the ship's level — no local source states the
+   * growth formula, so no projection is performed.
+   */
+  statBasis: z.enum(["limit-break-stage", "level-projected"]),
   loadoutSummary: ApiAdvisorLoadoutSummary,
   scoreBreakdown: ApiAdvisorScoreBreakdown,
   totalScore: z.number(),
@@ -512,7 +518,10 @@ export const ApiAdvisorPosition = z.object({
   side: z.enum(["main", "vanguard"]),
   isFlagship: z.boolean(),
   assigned: ApiAdvisorCandidate.nullable(),
-  candidates: z.array(ApiAdvisorCandidate),
+  /** THE recommendation. Globally unique across the fleet analysis. */
+  primaryCandidate: ApiAdvisorCandidate.nullable(),
+  /** Runners-up. Never collide with any position's primary. */
+  alternativeCandidates: z.array(ApiAdvisorCandidate),
   warnings: z.array(ApiAdvisorWarning),
 });
 export type ApiAdvisorPosition = z.infer<typeof ApiAdvisorPosition>;

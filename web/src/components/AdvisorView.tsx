@@ -110,26 +110,34 @@ function Position({ position }: { position: ApiAdvisorPosition }): React.JSX.Ele
 
       <WarningList warnings={position.warnings} />
 
-      {position.candidates.length > 0 ? (
+      {position.primaryCandidate !== null ? (
+        <div className="advisor__candidates">
+          <p className="advisor__candlabel">Recommended for this position</p>
+          <Candidate candidate={position.primaryCandidate} isAlternative={false} />
+        </div>
+      ) : position.assigned === null ? (
+        <p className="advisor__none">
+          No compatible ship left in your Dock for this position — the others are
+          already recommended elsewhere in this fleet.
+        </p>
+      ) : null}
+
+      {position.alternativeCandidates.length > 0 ? (
         <div className="advisor__candidates">
           <p className="advisor__candlabel">
             {position.assigned === null
-              ? "Recommended candidates from your Dock"
-              : "Higher-scoring candidates from your Dock"}
+              ? "Other options"
+              : "Higher-scoring than the ship currently here"}
           </p>
-          {position.candidates.map((c) => (
-            <Candidate key={c.shipId} candidate={c} isAlternative={position.assigned !== null} />
+          {position.alternativeCandidates.map((c) => (
+            <Candidate key={c.shipId} candidate={c} isAlternative={true} />
           ))}
         </div>
       ) : position.assigned !== null ? (
         <p className="advisor__none">
           No Dock ship scores higher than the ship already here.
         </p>
-      ) : (
-        <p className="advisor__none">
-          No compatible ship in your Dock for this position.
-        </p>
-      )}
+      ) : null}
     </section>
   );
 }
@@ -215,7 +223,11 @@ export function AdvisorView(): React.JSX.Element {
     <div className="advisor">
       <p className="advisor__preamble">
         Advisor v0 is an <strong>explainable heuristic</strong>, not an optimizer. It ranks the
-        ships already in your Dock and always shows why. It never changes your account.
+        ships already in your Dock and always shows why. It never changes your account.{" "}
+        <strong>Stats are taken from the max limit-break stage and are not adjusted for level</strong>{" "}
+        — no local source states the growth formula, so it is not guessed. Your level is used as a
+        separate readiness signal. Each empty position is recommended a <em>different</em> ship,
+        picked greedily in position order.
       </p>
       {state.fleets.map((f) => (
         <Fleet key={f.fleetId} fleet={f} />

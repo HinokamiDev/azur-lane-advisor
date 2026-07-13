@@ -1,6 +1,10 @@
 import type { HullType, Ship, Skill, StatBlock } from "../normalization/schemas.ts";
 import { SHIP_STAT_CODES, type ShipStatCode } from "../normalization/ship-stats.ts";
 import { shipAtAppliedState, type RetrofitMode } from "../ship-state/applied.ts";
+import {
+  isLevelProjectionAvailable,
+  LEVEL_PROJECTION_UNAVAILABLE_MESSAGE,
+} from "../normalization/level-formula.ts";
 import type { DockShip } from "../account/schemas.ts";
 import type { SkillCoverageEntry } from "../account/master.ts";
 import type {
@@ -208,7 +212,19 @@ export function evaluateCandidate(
     explanation.push("level not recorded — neutral level score used");
   } else {
     levelScore = clamp((level / LEVEL_REFERENCE) * 100);
-    explanation.push(`level ${level}`);
+    // Level is a READINESS signal and nothing more. It does NOT touch
+    // `appliedStatScore`, because we cannot project stats to a level — see
+    // src/normalization/level-formula.ts.
+    explanation.push(
+      `level ${level} is used as a readiness signal; exact level-adjusted stats are not available from local sources`,
+    );
+  }
+
+  if (!isLevelProjectionAvailable()) {
+    warnings.push({
+      code: "level-stat-projection-unavailable",
+      message: LEVEL_PROJECTION_UNAVAILABLE_MESSAGE,
+    });
   }
 
   /* -- applied stats ------------------------------------------------------ */
@@ -232,8 +248,8 @@ export function evaluateCandidate(
   const appliedStatScore = weightSum > 0 ? clamp((weighted / weightSum) * 100) : 0;
   explanation.push(
     strong.length > 0
-      ? `strong ${strong.sort().join("/")} profile for the ${side} fleet`
-      : `${side}-fleet stat profile scored from applied max-limit-break stats`,
+      ? `strong ${strong.sort().join("/")} profile for the ${side} fleet (stats at max limit break, NOT projected to level)`
+      : `${side}-fleet stat profile scored from the max-limit-break stage's stats, NOT projected to level`,
   );
 
   /* -- loadout ------------------------------------------------------------ */
@@ -429,6 +445,9 @@ export function evaluateCandidate(
     retrofitMode: state.retrofitMode,
     limitBreakStage: state.limitBreakStage.code,
     appliedStats: state.stats,
+    // Said out loud: these are the STAGE's stats. Nothing here is level-adjusted,
+    // and `"level-projected"` is unreachable until a sourced formula exists.
+    statBasis: isLevelProjectionAvailable() ? "level-projected" : "limit-break-stage",
     loadoutSummary,
     scoreBreakdown,
     totalScore,

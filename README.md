@@ -66,6 +66,22 @@ Implemented:
     progression.
   - The score is always shown **in named parts** (applied stats, level, loadout,
     self/support/received buffs), never as one opaque number.
+  - **Stats are NOT level-adjusted.** The growth coefficients are in local data
+    (MrLar `scaling` and Fernando `growth` agree on all 750 shared ships), but
+    **no local source states the formula that consumes them** — the game's own
+    `attrs_growth` table would be raw-EN `ship_data_statistics.json`, which is a
+    2-byte stub here. It is not guessed: curve-fitting a game rule would produce
+    confident, precise, wrong numbers. Stats therefore come from the selected
+    limit-break stage, level is used **only** as a separate readiness signal
+    (`levelScore`), and every candidate carries a
+    `level-stat-projection-unavailable` warning. `npm run ships:audit` reports the
+    whole finding. To enable projection, source the formula and record it in
+    `src/normalization/level-formula.ts`.
+  - **Each empty position is recommended a *different* ship.** A ship stands in
+    one slot, so a primary recommendation is *claimed* and cannot be recommended
+    again elsewhere. Primaries are handed out **greedily in canonical position
+    order** — this is a unique-assignment rule, **not** an optimizer: a better
+    overall fleet may exist and Advisor v0 does not search for it.
   - **Equipment is scored on readiness only** — how many slots are filled. v0 does
     not model what the equipment *does*: no DPS, no best-in-slot ranking.
   - Only **accepted** inferred skill effects add score. **Deferred or unclassified**

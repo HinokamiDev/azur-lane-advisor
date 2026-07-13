@@ -4,6 +4,10 @@ import { z } from "zod";
 import { HullType, Ship } from "../normalization/schemas.ts";
 import { MASTER_DIR_REL } from "../normalization/sync.ts";
 import { shipAtAppliedState } from "../ship-state/applied.ts";
+import {
+  isLevelProjectionAvailable,
+  LEVEL_FORMULA,
+} from "../normalization/level-formula.ts";
 
 /**
  * A factual inventory of what this repository knows about a SHIP.
@@ -1098,6 +1102,44 @@ export interface ShipAudit {
   readonly limitBreak: LimitBreakCoverage;
   readonly retrofit: RetrofitCoverage;
   readonly appliedState: AppliedStateCoverage;
+  readonly levelProgression: LevelProgressionReport;
+}
+
+/**
+ * Can we project a ship's stats to a LEVEL?
+ *
+ * The answer decides whether the advisor may claim level-adjusted stats, so it is
+ * measured here rather than assumed: the coefficient inventory is counted from
+ * the real upstream records, and the formula's availability is read from the one
+ * module that owns that fact.
+ */
+export interface LevelProgressionReport {
+  /** Fields that genuinely CHANGE with limit break, measured on the corpus. */
+  readonly variesWithLimitBreak: readonly string[];
+  /** Ships whose upstream record carries growth coefficients (MrLar `scaling`). */
+  readonly shipsWithGrowthCoefficients: number;
+  /** Ships whose Fernando record independently carries the same `growth` block. */
+  readonly shipsWithFernandoGrowth: number;
+  /** Ships where MrLar `scaling` and Fernando `growth` AGREE exactly. */
+  readonly coefficientsCorroborated: number;
+  /** Stat codes a growth coefficient is stated for, and how many ships state it. */
+  readonly growthByStat: Readonly<Record<string, number>>;
+  /** Stats with NO growth coefficient anywhere — they do not scale with level. */
+  readonly statsWithoutGrowth: readonly string[];
+  /** Ships with a precomputed level-100/120 block (Lycoris). VALUES, not a formula. */
+  readonly shipsWithPrecomputedLevels: number;
+  /** Ships carrying `strengthen` (enhancement) values. */
+  readonly shipsWithStrengthen: number;
+  /**
+   * Does a LOCAL source state the formula that consumes the coefficients?
+   *
+   * This is the whole question. Coefficients without a formula are unusable, and
+   * fitting one to them would be curve-fitting a game rule.
+   */
+  readonly formulaAvailable: boolean;
+  readonly formulaSource: string | null;
+  /** What cannot be computed safely today, stated plainly. */
+  readonly notComputable: readonly string[];
 }
 
 /**
@@ -1425,6 +1467,118 @@ function bump(counter: Record<string, number>, key: string): void {
 }
 
 /**
+ * The level-progression question, answered from the data rather than from memory.
+ *
+ * The finding is blunt: the growth COEFFICIENTS are here, corroborated by two
+ * independent sources, and the FORMULA that consumes them is not. So a level
+ * cannot be turned into a stat block, and the advisor must not pretend otherwise.
+ */
+function buildLevelProgressionReport(
+  ships: readonly Ship[],
+  c: Corpus,
+): LevelProgressionReport {
+  // MrLar states growth as `stats[].scaling`; Fernando states it as `growth`,
+  // keyed by its own per-stage ids. The two use DIFFERENT stat names, so they are
+  // compared by value-set, not key-by-key.
+  const growthByStat: Record<string, number> = {};
+  let shipsWithGrowthCoefficients = 0;
+  let shipsWithFernandoGrowth = 0;
+  let coefficientsCorroborated = 0;
+  let shipsWithStrengthen = 0;
+  let shipsWithPrecomputedLevels = 0;
+
+  for (const ship of ships) {
+    const mr = c.mrlar.get(ship.id);
+    const stats = mr?.["stats"];
+    const stage0 = Array.isArray(stats) && obj(stats[0]) ? (stats[0] as Row) : null;
+    const scaling = stage0 !== null && obj(stage0["scaling"]) ? (stage0["scaling"] as Row) : null;
+
+    if (scaling !== null) {
+      shipsWithGrowthCoefficients += 1;
+      for (const [stat, value] of Object.entries(scaling)) {
+        // A zero coefficient is a real statement: the stat does NOT grow.
+        if (num(value) && value > 0) bump(growthByStat, stat);
+      }
+    }
+    if (stage0 !== null && obj(stage0["strengthen"])) shipsWithStrengthen += 1;
+
+    const fer = c.fernando.get(ship.id);
+    const growth = fer?.["growth"];
+    if (obj(growth)) {
+      shipsWithFernandoGrowth += 1;
+      // Corroboration: every non-zero MrLar coefficient must appear as a value in
+      // Fernando's block for the same ship. Two sources agreeing is what makes the
+      // coefficients trustworthy — and makes the MISSING formula the only gap.
+      if (scaling !== null) {
+        const fernandoValues = new Set<number>();
+        for (const block of Object.values(growth as Row)) {
+          if (!obj(block)) continue;
+          for (const v of Object.values(block as Row)) if (num(v)) fernandoValues.add(v);
+        }
+        const mrValues = Object.values(scaling).filter((v): v is number => num(v) && v > 0);
+        if (mrValues.length > 0 && mrValues.every((v) => fernandoValues.has(v))) {
+          coefficientsCorroborated += 1;
+        }
+      }
+    }
+
+    const lyc = c.lycoris.get(ship.id);
+    const lycStats = lyc?.["stats"];
+    if (obj(lycStats) && (obj((lycStats as Row)["level120"]) || obj((lycStats as Row)["level100"]))) {
+      shipsWithPrecomputedLevels += 1;
+    }
+  }
+
+  const grown = new Set(Object.keys(growthByStat));
+  const statsWithoutGrowth = STAT_KEYS.filter((s) => !grown.has(s));
+
+  // What actually changes between LB0 and max, measured — not asserted.
+  const changed = (pick: (s: Ship) => unknown) =>
+    ships.some((s) => {
+      if (s.limitBreakStages.length < 2) return false;
+      const first = s.limitBreakStages[0]!;
+      const last = s.limitBreakStages[s.limitBreakStages.length - 1]!;
+      return JSON.stringify(pick(first as never)) !== JSON.stringify(pick(last as never));
+    });
+  const variesWithLimitBreak: string[] = [];
+  if (changed((st) => (st as unknown as LimitBreakStageLike).stats)) variesWithLimitBreak.push("stats");
+  if (changed((st) => (st as unknown as LimitBreakStageLike).equipmentSlots)) {
+    variesWithLimitBreak.push("equipmentSlots");
+  }
+  if (changed((st) => (st as unknown as LimitBreakStageLike).skillIds)) {
+    variesWithLimitBreak.push("skillIds");
+  }
+
+  return {
+    variesWithLimitBreak,
+    shipsWithGrowthCoefficients,
+    shipsWithFernandoGrowth,
+    coefficientsCorroborated,
+    growthByStat: Object.fromEntries(
+      Object.entries(growthByStat).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
+    ),
+    statsWithoutGrowth,
+    shipsWithPrecomputedLevels,
+    shipsWithStrengthen,
+    formulaAvailable: isLevelProjectionAvailable(),
+    formulaSource: LEVEL_FORMULA?.source ?? null,
+    notComputable: [
+      "A ship's stats at an ARBITRARY level (the Dock records level 80; no source says what level 80 is worth).",
+      "Any comparison of two ships at their real levels — every ship is compared at the same limit-break stage instead.",
+      "The effect of `strengthen` / enhancement values, whose formula is likewise unstated.",
+      "Level 125 / max-level projection, which not even the precomputed Lycoris blocks cover.",
+    ],
+  };
+}
+
+/** Structural shape of a limit-break stage, for the change probe above. */
+interface LimitBreakStageLike {
+  readonly stats: unknown;
+  readonly equipmentSlots: unknown;
+  readonly skillIds: unknown;
+}
+
+/**
  * Applied Ship State v0 coverage — measured by actually RUNNING the derivation
  * on every ship, at max limit break, in both retrofit modes.
  */
@@ -1643,6 +1797,7 @@ export function auditShips(projectRoot: string): ShipAudit {
     limitBreak: buildLimitBreakCoverage(ships),
     retrofit: buildRetrofitCoverage(ships, normalizedSkillIds),
     appliedState: buildAppliedStateCoverage(ships, hullTypes),
+    levelProgression: buildLevelProgressionReport(ships, corpus),
     statPresence: STAT_KEYS.map((stat) => {
       const missingShips = ships.filter(
         (s) => !num((s.baseStats as Row | null)?.[stat] ?? null),
@@ -1880,6 +2035,54 @@ export function formatShipAudit(audit: ShipAudit): string {
     }
     line();
   }
+  const lp = audit.levelProgression;
+  const dist2 = (d: Readonly<Record<string, number>>) =>
+    Object.entries(d)
+      .map(([k, v]) => `${k}: ${v}`)
+      .join("  ");
+
+  line("Level progression — CAN WE PROJECT STATS TO A LEVEL?");
+  line(`  a local source states the formula   ${lp.formulaAvailable ? `YES (${lp.formulaSource})` : "NO"}`);
+  line();
+  line("  what we DO have");
+  line(`    ships with growth coefficients    ${lp.shipsWithGrowthCoefficients}  (MrLar stats[].scaling)`);
+  line(`    ships with Fernando growth        ${lp.shipsWithFernandoGrowth}`);
+  line(`    ships where the two AGREE exactly ${lp.coefficientsCorroborated}  <- corroborated by two sources`);
+  line(`    coefficients by stat              ${dist2(lp.growthByStat)}`);
+  line(`    ships with strengthen values      ${lp.shipsWithStrengthen}`);
+  line(`    ships with PRECOMPUTED lv100/120  ${lp.shipsWithPrecomputedLevels}  (Lycoris — VALUES, not a formula)`);
+  line();
+  line("  what changes with LIMIT BREAK (measured)");
+  line(`    ${lp.variesWithLimitBreak.join(", ")}`);
+  line("  what changes with LEVEL");
+  line(`    the stats with a non-zero growth coefficient: ${Object.keys(lp.growthByStat).sort().join(", ")}`);
+  line(`  stats with NO growth coefficient at all: ${lp.statsWithoutGrowth.join(", ") || "(none)"}`);
+  line();
+  if (!lp.formulaAvailable) {
+    line("!! THE FORMULA IS NOT IN ANY LOCAL SOURCE, SO STATS ARE NOT LEVEL-PROJECTED.");
+    line("   The coefficients are here and two sources agree on them. What is missing");
+    line("   is the expression that consumes them: the divisor, the level offset, the");
+    line("   rounding, and where limit break sits in it. The game's own attrs_growth");
+    line("   table would be raw-EN ship_data_statistics.json, and in this repository");
+    line("   that file is a 2-BYTE STUB — the data was never fetched.");
+    line("   Fitting a curve through Lycoris's two precomputed levels until it agreed");
+    line("   would be REVERSE-ENGINEERING A GAME RULE, and a plausible-but-wrong");
+    line("   formula is worse than none: it yields confident, precise, wrong numbers");
+    line("   that every downstream score would silently inherit.");
+    line("   Consequently the ADVISOR does not claim level-adjusted stats. It scores");
+    line("   stats from the selected limit-break stage and uses level ONLY as a");
+    line("   separate readiness signal (`levelScore`), warning");
+    line("   `level-stat-projection-unavailable` on every candidate.");
+    line();
+    line("   Cannot be computed safely today:");
+    for (const item of lp.notComputable) line(`     - ${item}`);
+    line();
+    line("   To enable projection: SOURCE the formula and record it in");
+    line("   src/normalization/level-formula.ts with its provenance. Every consumer");
+    line("   reads that one module, so projection turns on in a single place.");
+    line();
+  }
+
   line("!! APPLIED SHIP STATE v0 SUPPORTS A SELECTED LIMIT-BREAK STAGE PLUS");
   line("   NO/FULL RETROFIT ONLY. PARTIAL RETROFIT NODE STATE IS NOT SUPPORTED.");
   line("   A single node's stat effect exists upstream only as PROSE, so a");

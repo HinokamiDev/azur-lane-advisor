@@ -93,13 +93,29 @@ describe("advisor API", () => {
     expect(flagship.assigned!.scoreBreakdown.totalScore).toBe(flagship.assigned!.totalScore);
     expect(["high", "medium", "low", "unknown"]).toContain(flagship.assigned!.confidence);
 
-    // An empty position is called out AND offered candidates from the Dock.
+    // An empty position is called out AND offered a candidate from the Dock.
     const empty = analysis.positionAnalyses.find((p) => p.positionId === "vanguard-middle")!;
     expect(empty.assigned).toBeNull();
     expect(empty.warnings.map((w) => w.code)).toContain("fleet-incomplete");
-    expect(empty.candidates.map((c) => c.shipId)).toContain(LAFFEY);
+    const offered = [
+      ...(empty.primaryCandidate === null ? [] : [empty.primaryCandidate]),
+      ...empty.alternativeCandidates,
+    ].map((c) => c.shipId);
+    expect(offered).toContain(LAFFEY);
     // Belfast already stands in this fleet, so she is not offered again.
-    expect(empty.candidates.map((c) => c.shipId)).not.toContain(BELFAST);
+    expect(offered).not.toContain(BELFAST);
+
+    // Stats are NOT level-projected, and the API says so rather than implying it.
+    expect(empty.primaryCandidate!.statBasis).toBe("limit-break-stage");
+    expect(empty.primaryCandidate!.warnings.map((w) => w.code)).toContain(
+      "level-stat-projection-unavailable",
+    );
+
+    // No ship is the primary recommendation for two positions.
+    const primaries = analysis.positionAnalyses
+      .map((p) => p.primaryCandidate?.shipId)
+      .filter((id): id is string => id !== undefined);
+    expect(new Set(primaries).size).toBe(primaries.length);
 
     // Belfast's equipped slot shows up as loadout readiness.
     const vanguard = analysis.positionAnalyses.find((p) => p.positionId === "vanguard-lead")!;

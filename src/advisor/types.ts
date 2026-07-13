@@ -36,6 +36,11 @@ export type AdvisorWarningCode =
   | "skill-coverage-unknown"
   /** An assigned ship looks under-invested relative to what the Dock says. */
   | "underbuilt"
+  /**
+   * Stats are the selected limit-break stage's, NOT projected to the ship's
+   * level. The growth coefficients exist locally; the formula does not.
+   */
+  | "level-stat-projection-unavailable"
   /** A stored fleet member no longer resolves. */
   | "fleet-member-unresolved"
   /** The fleet has empty positions. */
@@ -84,8 +89,22 @@ export interface AdvisorCandidate {
   /** What Applied Ship State was asked for. v0 always assumes these. */
   readonly retrofitMode: RetrofitMode;
   readonly limitBreakStage: string;
-  /** The stats the score was actually computed from. SPARSE — never NaN. */
+  /**
+   * The stats the score was actually computed from. SPARSE — never NaN.
+   *
+   * These are the SELECTED LIMIT-BREAK STAGE's stats. They are NOT projected to
+   * `level`: see `statBasis`.
+   */
   readonly appliedStats: StatBlock | null;
+  /**
+   * What `appliedStats` actually is, said out loud so no consumer can mistake it
+   * for a level-adjusted block.
+   *
+   * `"limit-break-stage"` — the stage's own stats, un-projected.
+   * `"level-projected"`  — reserved; only reachable once a SOURCED level formula
+   *                        exists. Nothing produces it today.
+   */
+  readonly statBasis: "limit-break-stage" | "level-projected";
   readonly loadoutSummary: AdvisorLoadoutSummary;
   readonly scoreBreakdown: AdvisorScoreBreakdown;
   readonly totalScore: number;
@@ -102,13 +121,29 @@ export interface AdvisorPositionAnalysis {
   /** The ship standing here now, analyzed. Null when the position is empty. */
   readonly assigned: AdvisorCandidate | null;
   /**
-   * Recommendations. For an EMPTY position: the top 5 compatible Dock ships.
-   * For an OCCUPIED one: up to 3 higher-scoring alternatives.
+   * THE recommendation for this position, and it is GLOBALLY UNIQUE within the
+   * fleet analysis: no ship is the primary recommendation for two positions.
    *
-   * Ships already standing elsewhere in this fleet are excluded — the advisor
-   * never recommends a ship the fleet cannot actually use.
+   * Null when the position is filled, or when no compatible ship is left.
+   *
+   * Greedy, in canonical position order — NOT an optimizer. The first position
+   * takes the best ship available to it, the next takes the best of what remains,
+   * and so on. A globally better assignment may exist; finding it is a search
+   * this task deliberately does not do.
    */
-  readonly candidates: readonly AdvisorCandidate[];
+  readonly primaryCandidate: AdvisorCandidate | null;
+  /**
+   * Runners-up for this position. They never collide with ANY position's primary
+   * recommendation, so a user can act on a primary without an alternative
+   * silently pointing at the same ship.
+   *
+   * They MAY repeat across positions — the same ship can be a sensible runner-up
+   * in two slots, and saying so is more useful than hiding it.
+   *
+   * For an OCCUPIED position these are the higher-scoring ships that could
+   * replace the incumbent.
+   */
+  readonly alternativeCandidates: readonly AdvisorCandidate[];
   readonly warnings: readonly AdvisorWarning[];
 }
 

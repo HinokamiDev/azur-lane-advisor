@@ -29,6 +29,7 @@ const candidate = (over: Partial<ApiAdvisorCandidate> = {}): ApiAdvisorCandidate
   level: 120,
   retrofitMode: "none",
   limitBreakStage: "lb3",
+  statBasis: "limit-break-stage",
   loadoutSummary: { equippedSlots: 5, totalSlots: 5, enhancements: [10, 10, 10, 6, 6] },
   scoreBreakdown: {
     compatibilityScore: 100,
@@ -53,7 +54,8 @@ const position = (over: Partial<ApiAdvisorPosition> = {}): ApiAdvisorPosition =>
   side: "main",
   isFlagship: true,
   assigned: null,
-  candidates: [],
+  primaryCandidate: null,
+  alternativeCandidates: [],
   warnings: [],
   ...over,
 });
@@ -176,6 +178,30 @@ describe("advisor UI — boundaries", () => {
       expect(source).not.toMatch(new RegExp(`method:\\s*["']${verb}["']`));
     }
     expect(source).not.toContain("method:");
+  });
+
+  it("shows the level-projection limitation instead of implying level-adjusted stats", async () => {
+    const view = await readFile(
+      resolve(projectRoot, "web/src/components/AdvisorView.tsx"),
+      "utf8",
+    );
+    expect(view).toContain("not adjusted for level");
+    expect(view).toContain("readiness signal");
+    // And it says the primaries are unique + greedy, not optimal.
+    expect(view).toContain("different");
+  });
+
+  it("renders a single primary recommendation, not a candidate list", async () => {
+    const view = await readFile(
+      resolve(projectRoot, "web/src/components/AdvisorView.tsx"),
+      "utf8",
+    );
+    expect(view).toContain("position.primaryCandidate");
+    expect(view).toContain("position.alternativeCandidates");
+    expect(view).toContain("Recommended for this position");
+    // The old shape is gone, so the same ship cannot be shown as the main
+    // recommendation for several slots.
+    expect(view).not.toContain("position.candidates");
   });
 
   it("renders the advisor summary, breakdown, explanations and confidence", async () => {

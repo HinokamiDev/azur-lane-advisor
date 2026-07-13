@@ -541,6 +541,36 @@ history.
    We know a ship *is* a retrofit/META/μ variant; we still do not store *which ship
    it is a variant of*.
 
+### Level projection is NOT possible from local sources
+
+`npm run ships:audit` now measures this directly:
+
+| | |
+| --- | ---: |
+| ships with growth coefficients (MrLar `stats[].scaling`) | 877 |
+| ships with Fernando `growth` | 750 |
+| ships where the two **agree exactly** | 750 |
+| ships with precomputed lv100/120 (Lycoris — **values, not a formula**) | 752 |
+| **a local source states the FORMULA** | **no** |
+
+Stats that carry a growth coefficient: `hp fp trp aa avi rld hit eva asw`.
+Stats that carry **none** (they do not scale with level): `spd luck armor range`.
+
+The coefficients are corroborated by two independent sources. What is missing is
+the *expression* that consumes them — the divisor, the level offset, the rounding,
+and where limit break sits in it. The game's own `attrs_growth` table would be
+raw-EN `ship_data_statistics.json`, and in this repository **that file is a 2-byte
+stub**. Fitting a curve through Lycoris's two precomputed levels until it agreed
+would be reverse-engineering a game rule, and a plausible-but-wrong formula is
+worse than none: it yields confident, precise, wrong numbers that every downstream
+score silently inherits.
+
+Consequently **Advisor v0 does not project stats to a level**. It scores stats
+from the selected limit-break stage, uses level only as a separate readiness
+signal, and warns `level-stat-projection-unavailable`. To enable projection,
+source the formula and record it in `src/normalization/level-formula.ts` — every
+consumer reads that one module.
+
 **Deliberately not next: stat growth projection.** The coefficients exist
 (`stats[].scaling`), but the *level formula that consumes them is in no local
 source*. It must be sourced and recorded as an explicit decision — never

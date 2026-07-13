@@ -6,6 +6,7 @@ import {
   type FleetPosition,
 } from "../fleet/formation.ts";
 import { shipAtAppliedState } from "../ship-state/applied.ts";
+import { LEVEL_PROJECTION_UNAVAILABLE_MESSAGE } from "../normalization/level-formula.ts";
 import {
   ASSUMED_LIMIT_BREAK_STAGE,
   ASSUMED_RETROFIT_MODE,
@@ -36,9 +37,12 @@ import type {
  * score a ship that does not exist.
  */
 
-/** How many candidates to offer. Empty positions get more: there is more to say. */
-const CANDIDATES_FOR_EMPTY = 5;
-const CANDIDATES_FOR_OCCUPIED = 3;
+/**
+ * How many RUNNERS-UP to offer, beyond the single primary recommendation.
+ * Empty positions get more: there is more to say about a slot with nobody in it.
+ */
+const ALTERNATIVES_FOR_EMPTY = 4;
+const ALTERNATIVES_FOR_OCCUPIED = 3;
 
 export function advisorContext(master: MasterData): AdvisorContext {
   return {
@@ -103,8 +107,22 @@ export function analyzeFleet(
   }
   const shipsInFleet = new Set(assignedByPosition.values());
 
-  const positionAnalyses: AdvisorPositionAnalysis[] = [];
   const missingPositions: string[] = [];
+
+  /**
+   * Pass 1 — score every position independently.
+   *
+   * The full ranked candidate list is kept, unfiltered: WHICH ship each position
+   * finally recommends is a fleet-wide decision, and it cannot be made one
+   * position at a time.
+   */
+  interface Scored {
+    readonly position: FleetPosition;
+    readonly assigned: AdvisorCandidate | null;
+    readonly ranked: readonly AdvisorCandidate[];
+    readonly warnings: AdvisorWarning[];
+  }
+  const scored: Scored[] = [];
 
   for (const position of SURFACE_POSITIONS) {
     const side = position.side;
@@ -153,7 +171,7 @@ export function analyzeFleet(
     }
 
     /* -- candidates ------------------------------------------------------ */
-    const candidates = rankCandidates({
+    const ranked = rankCandidates({
       doc,
       master,
       ctx,
@@ -162,22 +180,64 @@ export function analyzeFleet(
       // fleet could not actually use it. The ship assigned HERE is excluded too:
       // it is already analyzed above, as the incumbent.
       excluded: shipsInFleet,
-      limit: assigned === null ? CANDIDATES_FOR_EMPTY : CANDIDATES_FOR_OCCUPIED,
       // For an occupied position, only a HIGHER-scoring ship is worth showing.
       minimumScore: assigned?.totalScore ?? null,
       fleetHullCodes,
       fleetMemberSkillIds,
     });
 
-    positionAnalyses.push({
-      positionId: position.positionId,
-      side,
-      isFlagship: position.isFlagship,
-      assigned,
-      candidates,
-      warnings,
-    });
+    scored.push({ position, assigned, ranked, warnings });
   }
+
+  /**
+   * Pass 2 — hand out the PRIMARY recommendations, greedily, in canonical
+   * position order.
+   *
+   * A ship is a physical thing: it can stand in exactly one slot. Ranking each
+   * position on its own recommended the same strong ship into every empty slot,
+   * which read as five recommendations but was really one — and following all of
+   * them was impossible. A primary is therefore CLAIMED, and no other position
+   * may claim it.
+   *
+   * Greedy, not optimal: the first empty position takes the best ship available,
+   * the next takes the best of what is left. A better global assignment may
+   * exist. Searching for it is an optimizer, which this is deliberately not.
+   */
+  const claimed = new Map<string, string>(); // shipId -> positionId that took it
+  for (const entry of scored) {
+    if (entry.assigned !== null) continue; // a filled position claims nothing
+    const primary = entry.ranked.find((c) => !claimed.has(c.shipId));
+    if (primary !== undefined) claimed.set(primary.shipId, entry.position.positionId);
+  }
+
+  /**
+   * Pass 3 — alternatives.
+   *
+   * They exclude EVERY position's primary, so an alternative can never quietly
+   * point at a ship the user has already been told to put somewhere else. They
+   * may repeat across positions: the same runner-up genuinely does suit two
+   * slots, and saying so is more useful than hiding it.
+   */
+  const positionAnalyses: AdvisorPositionAnalysis[] = scored.map((entry) => {
+    const primaryHere = entry.ranked.find(
+      (c) => claimed.get(c.shipId) === entry.position.positionId,
+    );
+    const primaryCandidate = entry.assigned === null ? (primaryHere ?? null) : null;
+
+    const alternativeCandidates = entry.ranked
+      .filter((c) => !claimed.has(c.shipId))
+      .slice(0, entry.assigned === null ? ALTERNATIVES_FOR_EMPTY : ALTERNATIVES_FOR_OCCUPIED);
+
+    return {
+      positionId: entry.position.positionId,
+      side: entry.position.side,
+      isFlagship: entry.position.isFlagship,
+      assigned: entry.assigned,
+      primaryCandidate,
+      alternativeCandidates,
+      warnings: entry.warnings,
+    };
+  });
 
   const filledPositions = assignedByPosition.size;
   if (missingPositions.length > 0) {
@@ -203,6 +263,8 @@ export function analyzeFleet(
     fleetWarnings,
     assumptions: [
       PROGRESSION_ASSUMPTION,
+      LEVEL_PROJECTION_UNAVAILABLE_MESSAGE,
+      "Each position's primary recommendation is a DIFFERENT ship: a ship can only stand in one slot. They are picked greedily in position order, which is not a search for the best overall fleet.",
       "Equipment is scored on READINESS (how many slots are filled), not on what the equipment does. Advisor v0 does not model equipment damage.",
       "Only ACCEPTED inferred skill effects add score. Deferred or unclassified effects lower confidence and add nothing — a ship may be better than it scores.",
     ],
@@ -215,7 +277,6 @@ interface RankInput {
   readonly ctx: AdvisorContext;
   readonly position: FleetPosition;
   readonly excluded: ReadonlySet<string>;
-  readonly limit: number;
   readonly minimumScore: number | null;
   readonly fleetHullCodes: readonly string[];
   readonly fleetMemberSkillIds: readonly string[];
@@ -254,12 +315,11 @@ function rankCandidates(input: RankInput): AdvisorCandidate[] {
     scored.push(result.candidate);
   }
 
-  const ranked = scored
+  // Deterministic: score first, then ship id, so equal scores never reorder — and
+  // so the greedy claim order above is stable run to run.
+  return scored
     .filter((c) => input.minimumScore === null || c.totalScore > input.minimumScore)
-    // Deterministic: score first, then ship id, so equal scores never reorder.
     .sort((a, b) => b.totalScore - a.totalScore || a.shipId.localeCompare(b.shipId));
-
-  return ranked.slice(0, input.limit);
 }
 
 export function analyzeFleets(

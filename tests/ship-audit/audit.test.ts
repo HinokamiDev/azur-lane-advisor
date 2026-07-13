@@ -414,6 +414,34 @@ describe("report", () => {
     expect(text).toContain("Start Advisor v0");
   });
 
+  it("detects that NO local source states the level-growth formula", () => {
+    const lp = audit.levelProgression;
+
+    // The coefficients ARE here, and two independent sources agree on them...
+    expect(lp.shipsWithGrowthCoefficients).toBe(877);
+    expect(lp.shipsWithFernandoGrowth).toBeGreaterThan(700);
+    expect(lp.coefficientsCorroborated).toBe(lp.shipsWithFernandoGrowth);
+    expect(Object.keys(lp.growthByStat)).toContain("hp");
+
+    // ...and the FORMULA that consumes them is not. That is the finding, and it
+    // is what forbids the advisor from claiming level-adjusted stats.
+    expect(lp.formulaAvailable).toBe(false);
+    expect(lp.formulaSource).toBeNull();
+    expect(lp.notComputable.length).toBeGreaterThan(0);
+
+    // Some stats do not scale with level at all — they must never be projected.
+    expect(lp.statsWithoutGrowth).toContain("luck");
+    expect(lp.statsWithoutGrowth).toContain("armor");
+
+    // Lycoris has PRECOMPUTED levels — values, not a formula. Having them must
+    // not be mistaken for being able to project.
+    expect(lp.shipsWithPrecomputedLevels).toBeGreaterThan(700);
+
+    const text = formatShipAudit(audit);
+    expect(text).toContain("THE FORMULA IS NOT IN ANY LOCAL SOURCE, SO STATS ARE NOT LEVEL-PROJECTED.");
+    expect(text).toContain("REVERSE-ENGINEERING A GAME RULE");
+  });
+
   it("reports Applied Ship State v0, and its hard boundary", () => {
     expect(text).toContain("Applied Ship State v0");
     expect(text).toContain(
