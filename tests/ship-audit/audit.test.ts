@@ -94,9 +94,6 @@ describe("fact coverage", () => {
     expect(growth.status).toBe("upstream-only");
     expect(growth.normalizedField).toBeNull();
     expect(growth.coverage).toBeGreaterThan(800);
-
-    const retroNodes = audit.facts.find((f) => f.fact.includes("NODE GRAPH"))!;
-    expect(retroNodes.status).toBe("upstream-only");
   });
 
   it("now reports oil and the limit-break stages as NORMALIZED", () => {
@@ -113,6 +110,43 @@ describe("fact coverage", () => {
 
     const unlock = audit.facts.find((f) => f.fact.startsWith("skill UNLOCK stage"))!;
     expect(unlock.status).toBe("normalized");
+  });
+
+  it("now reports the retrofit node graph, effects and COSTS as NORMALIZED", () => {
+    // Same principle: the audit, not the commit message, is what proves the
+    // retrofit slice landed — and it measures it on all 107 real ships.
+    const nodes = audit.facts.find((f) => f.fact.includes("NODE GRAPH"))!;
+    expect(nodes.status).toBe("normalized");
+    expect(nodes.normalizedField).toBe("retrofit.effects.nodes[]");
+    expect(nodes.coverage).toBe(107);
+
+    const effects = audit.facts.find((f) => f.fact === "retrofit stat / slot / skill changes")!;
+    expect(effects.status).toBe("normalized");
+    expect(effects.coverage).toBe(107);
+
+    const costs = audit.facts.find((f) => f.fact.startsWith("retrofit COSTS"))!;
+    expect(costs.status).toBe("normalized");
+    expect(costs.coverage).toBe(107);
+  });
+
+  it("measures retrofit coverage off the NORMALIZED data", () => {
+    const rt = audit.retrofit;
+    expect(rt.retrofitShips).toBe(107);
+    expect(rt.totalNodes).toBe(1225);
+    expect(rt.totalStages).toBe(1616);
+    expect(rt.skillChangesAdded).toBe(108);
+    expect(rt.skillChangesReplaced).toBe(26);
+    expect(rt.skillChangesUnknown).toBe(0);
+    expect(rt.unresolvedSkillIds).toEqual([]);
+    expect(rt.nodesWithRequirements).toBe(1225);
+    expect(rt.nodesMissingCostRow).toBe(0);
+    // A clean graph. If the source ever regresses, these stop being zero.
+    expect(rt.duplicateNodeIds).toBe(0);
+    expect(rt.missingParentNodeIds).toBe(0);
+    expect(rt.cyclicNodeIds).toBe(0);
+    // The unmodelled fields are REPORTED, not silently dropped.
+    expect(Object.keys(rt.unsupportedFields)).toContain("retro.stats.ddg_m");
+    expect(Object.keys(rt.unsupportedFields)).toContain("retro.date");
   });
 
   it("classifies missing facts as missing, with zero coverage", () => {
@@ -169,12 +203,18 @@ describe("limit-break stages", () => {
     expect(lb.statsUnchangedResearch).toBeGreaterThan(0);
   });
 
-  it("says the stages are normalized and the retrofit effect is NOT", () => {
+  it("says the stages AND the retrofit effect are normalized, as deltas", () => {
     const text = formatShipAudit(audit);
     expect(text).toContain("LIMIT-BREAK STAGES — NORMALIZED");
     expect(text).toContain("TOP-LEVEL FIELDS STILL HAVE A MIXED BASIS");
-    expect(text).toContain("RETROFIT EFFECTS ARE STILL NOT NORMALIZED");
-    expect(audit.limitBreak.retrofitStillDeferred).toBe(107);
+    // The retrofit is normalized now — but the audit must keep saying, loudly,
+    // that the deltas are NOT applied. That sentence is the contract.
+    expect(text).toContain(
+      "RETROFIT EFFECTS ARE NORMALIZED AS DELTAS; THEY ARE NOT AUTOMATICALLY",
+    );
+    expect(text).toContain("APPLIED TO SHIP STATS, SKILLS OR SLOTS YET.");
+    expect(text).not.toContain("RETROFIT EFFECTS ARE STILL NOT NORMALIZED");
+    expect(audit.limitBreak.retrofitShips).toBe(107);
   });
 
   it("keeps armor a code, with the label deliberately unmapped", () => {
@@ -367,7 +407,10 @@ describe("report", () => {
   it("names the three recommended slices", () => {
     expect(text).toContain("Resolve the limit-break basis");
     expect(text).toContain("Normalize the limit-break table");
-    expect(text).toContain("Normalize the retrofit effect");
+    // The retrofit slice has LANDED, so the audit must stop recommending it and
+    // point at what it actually unblocked: applying the deltas.
+    expect(text).not.toContain("Normalize the retrofit effect");
+    expect(text).toContain("Derive APPLIED ship state");
   });
 
   it("refuses to reverse-engineer the level formula", () => {

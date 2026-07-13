@@ -58,7 +58,9 @@ her systematically — and it flatters, so it would never look wrong.
   deferred**: no local source names the classes, and naming them would be game
   knowledge, not data.
 
-**Retrofit effects remain NOT normalized.** That is the next slice.
+**Retrofit effects are now normalized — as deltas.** They are **not** applied to
+`baseStats`, `limitBreakStages`, `skillIds` or `equipmentSlots`. See
+[Retrofit effects](#retrofit-effects).
 
 ## Sources inspected
 
@@ -66,6 +68,7 @@ her systematically — and it flatters, so it would never look wrong.
 | --- | ---: | --- |
 | `data/generated/master/ships.json` | 877 | the normalized record this audit measures |
 | MrLar `data/ships.json` | 877 (100%) | **PRIMARY.** per-LB stats/slots/skills, `lb_data` (oil!), `retro` nodes, growth |
+| MrLar `data/ship_retro_cost.json` | 107 | **retrofit COSTS.** coins / duplicates per node, blueprints per *stage* |
 | Lycoris (AzurAPI) `ships.json` | 752 (85.7%) | precomputed `level100`/`level120` stats, `obtainedFrom`, voice, wiki url |
 | Fernando `ship.json` | 750 (85.5%) | `growth`, `breakout`, `enhance`, `obtain`, `hexagon` |
 | ShareCfg `ship_data_trans.json` | 107 | retrofit nodes (second opinion on MrLar `retro`) |
@@ -189,14 +192,126 @@ truth, preserved, not a parse bug.
 `range` is in the schema and **null on all 877 ships** — schema-present and
 data-absent.
 
-## Upstream but NOT normalized (12 facts)
+## Retrofit effects
+
+**107 ships** have a retrofit. Their effects are normalized as **deltas** under
+`ship.retrofit.effects` (`null` on the other 770).
+
+### Source
+
+Two MrLar files, joined by node letter — nothing else:
+
+| File | What it gives |
+| --- | --- |
+| `data/ships.json` → `retro` | the node graph, stat bonuses, skill changes, slot changes, ghost equipment, hull change |
+| `data/ship_retro_cost.json` | per-node coins / duplicate copies, and per-**stage** item costs |
+
+No wiki, no prose parsing, no external source. Both carry provenance on the
+`retrofit` field.
+
+### Shape
+
+```
+retrofit: {
+  hasRetrofit, retrofitId, minLevel, minLimitBreak,   // unchanged, backward-compatible
+  effects: {
+    minLevel, minLimitBreak, powerBonus, retrofitShipId,
+    hullChange: { from, to } | null,                  // 9 ships (Fusou BB -> BBV)
+    statBonuses:          [{ stat, value }],          // canonical stat codes only
+    skillChanges:         [{ kind, skillId, replacesSkillId }],
+    equipmentSlotChanges: [{ slotIndex, efficiencyDelta, mountDelta,
+                             preloadDelta, equipmentTypes, defaultEquipmentId }],
+    ghostEquipment:       [{ equipmentId, level, efficiency }],
+    nodes: [{
+      nodeId, name, parentNodeIds, minLevel, minLimitBreak, position,
+      iconRef, isInfinite,
+      stages:       [{ stage, descriptions, items: [{ itemId, amount }] }],
+      requirements: { coins, duplicateCopies } | null,
+    }],
+    unsupportedStatFields, unsupportedFields,         // read, REPORTED, not guessed
+    graph:   { duplicateNodeIds, missingParentNodeIds, cyclicNodeIds },
+    summary: { nodeCount, stageCount, totalStatBonuses, addedSkillIds,
+               replacementSkillIds, replacedSkillIds, slotsChanged,
+               totalCoins, totalDuplicateCopies, totalItems },
+  }
+}
+```
+
+### What is structured
+
+| | Count |
+| --- | ---: |
+| retrofit ships | 107 |
+| nodes | 1225 (11 or 12 per ship) |
+| **buyable stages** | 1616 (854 single-stage nodes, 351 two-stage, 20 three-stage) |
+| stat bonuses | 107/107 ships, canonical codes only (`hp` on every one) |
+| skill changes | 106/107 ships — **108 added, 26 replaced**, 0 unknown |
+| slot changes | 107/107 ships, 241 deltas (228 efficiency, 31 mount, 21 type, 4 preload, 2 default) |
+| nodes with a cost row | 1225/1225 |
+| hull changes | 9 |
+| graph: duplicate ids / dangling parents / cycles | **0 / 0 / 0** |
+
+**A node is not atomic.** It has 1–3 stages, and *each stage has its own
+description and its own item cost*. `descriptions` (ships.json) and `items`
+(the cost file) are index-aligned per node — the lengths agree for all 1225
+nodes — which is what makes the join safe.
+
+**Skill changes keep both ids.** `{kind: "replaced", skillId: 15210,
+replacesSkillId: 11040}` says what the ship *gains* **and** what it *loses*. A
+consumer told only "gains 15210" could not work out that 11040 goes away. All
+160 skill references resolve against normalized skills; a dangling one would land
+in `reports/invalid-references.json`, never be dropped.
+
+### What remains unavailable
+
+- **Per-node / per-stage stat bonuses.** A stage's effect exists *only as prose*
+  (`"+5 trp"`). The structured numbers are retrofit-level **totals**. Splitting a
+  total back across stages by reading the prose would be an invention, so
+  `descriptions` is preserved verbatim and never parsed.
+- **`coins` is ambiguous on a multi-stage node.** The source gives one scalar per
+  *node* while items are per *stage*, and never says whether the coins are charged
+  once or per stage. Recorded exactly as stated; `summary.totalCoins` counts it
+  **once per node**. A consumer needing the true cost must resolve this
+  deliberately.
+- **`retro.stats.*` other than `flat` are NOT bonuses.** They are a hull-conversion
+  **rebase** (a whole new base stat block for the converted hull — Mogami's
+  `hp: 1840` is her retrofitted *base*, not a `+1840` bonus) or a nested alternate
+  form (`ddg_m`, the An Shan-class DDG main-fleet variant). Merging them into
+  `statBonuses` would double-count a rebase as a bonus. Only the field *names* are
+  kept, in `unsupportedStatFields`, and the audit reports every one.
+- **`retro.date`, `retro.tags`, `retro.gift_dislike`** are read and reported in
+  `unsupportedFields`, not modelled.
+- **Item ids are MrLar item ids** (blueprints, parts). There is no normalized item
+  catalog yet, so they are stored as raw ids.
+
+### Deltas are NOT applied
+
+`baseStats`, `limitBreakStages`, `skillIds` and `equipmentSlots` are all
+**pre-retrofit**, and `ship.basis.retrofitApplied` is a literal `false` saying so
+in the data itself. Nothing in normalization applies a retrofit delta.
+
+A retrofitted ship's real skill list is now **derivable** — apply
+`skillChanges` to `skillIds` — but deriving it is the consumer's deliberate act.
+
+### How a future advisor / optimizer should use this
+
+1. Pick a limit-break stage and read it coherently via `shipAtStage()`.
+2. Pick the retrofit nodes to consider **owned**. Respect `parentNodeIds`, the
+   per-node `minLevel` / `minLimitBreak`, and the fact that a node is bought
+   *stage by stage*.
+3. Layer the deltas over that stage: add `statBonuses`, apply `skillChanges` to
+   the skill list, apply `equipmentSlotChanges` to the slots.
+4. Cost a plan from `requirements` + `stages[].items` — and decide, explicitly,
+   what `coins` means on a multi-stage node.
+5. If `hullChange` is non-null, remember `formationSide` is **derived from the
+   hull**, so applying it is not a one-field change.
+
+## Upstream but NOT normalized (9 facts)
 
 Everything below already exists in a local file. None of it needs a new source.
 
 | Fact | Coverage | Source | Shape | Priority |
 | --- | ---: | --- | --- | --- |
-| **retrofit node graph** | 107 (12.2%) | MrLar `retro.nodes[]`, ShareCfg `ship_data_trans` | structured | **high** |
-| **retrofit stat / slot / skill changes** | 107 (12.2%) | MrLar `retro.stats.flat`, `.slots[].efficiency`, `.skills[]` | structured | **high** |
 | **stat growth / scaling coefficients** | 877 (100%) | MrLar `stats[].scaling`, Fernando `growth` | structured | **high** |
 | **level 100 / 120 stat block** | 752 (85.7%) | Lycoris `stats.level100/level120` | structured | **high** |
 | limit-break effects (`upgrade_text` prose) | 874 (99.7%) | MrLar `upgrade_text` | **prose** | medium |
@@ -208,12 +323,8 @@ Everything below already exists in a local file. None of it needs a new source.
 | voice actor | 752 (85.7%) | Lycoris `misc.voice` | prose | low |
 | wiki url | 752 (85.7%) | Lycoris `wikiUrl` | prose | low |
 
-Two things worth calling out:
+One thing worth calling out:
 
-- **Retrofit changes the skill list, and we still do not model it.** `retro.skills`
-  is `[{replace: null, with: 11210}]` — a retrofitted Laffey gains a skill that is
-  **not in `skillIds`**, at any stage. We store only `hasRetrofit` and the level/LB
-  gate. **107 ships.** This is the next slice.
 - **Limit-break *effects* no longer need prose parsing.** `upgrade_text` is prose,
   but the per-stage arrays are now normalized — **diffing adjacent
   `limitBreakStages` yields the effects structurally**, without reading a word.
@@ -266,13 +377,16 @@ Run `npm run ships:audit` for the per-fact breakdown behind each row.
 
 ## Optimizer relevance ranking
 
-**Done in this slice** — limit-break stages, per-stage stats/slots/skills, oil
-cost, explicit basis metadata, safe stat accessors, armor as an explicit code.
+**Done in this slice** — retrofit effects as deltas: the node graph (with stages
+and costs), stat bonuses, skill changes, slot changes.
+
+**Done previously** — limit-break stages, per-stage stats/slots/skills, oil cost,
+explicit basis metadata, safe stat accessors, armor as an explicit code.
 
 **High — an advisor is still not credible without these**
 
-1. **Retrofit effects.** 107 ships. A retrofit changes stats, slots *and skills* —
-   and a retrofitted ship's real skill list is not derivable today. **Next slice.**
+1. **Applied ship state.** The retrofit deltas are normalized but nothing applies
+   them. A pure `(ship, lbStage, retrofitNodes) -> applied ship` is the next slice.
 2. **Stat basis at a comparable level.** Stages give us LB0..LB3, but a ship is
    fought at level 100/120, not level 1. Either normalize Lycoris's precomputed
    `level100`/`level120` (85.7%) or the growth coefficients (MrLar, 100%).
@@ -294,11 +408,12 @@ history.
 
 **None is implemented by this task.**
 
-1. **Normalize the retrofit effect** (MrLar `retro`) — *the next slice*.
-   Flat stat bonuses, slot efficiency deltas, skill **replacement**, and the node
-   DAG. 107 ships have a retrofit and we store only a boolean and a level gate, so
-   a retrofitted ship's real skill list is not currently derivable at all. It is
-   also the last structured MrLar ship fact left on the floor.
+1. **Derive applied ship state** for a selected limit-break + retrofit state —
+   *the next slice*. The retrofit deltas exist now; nothing applies them. A pure
+   `(ship, lbStage, retrofitNodes) -> applied ship` must resolve, **explicitly**:
+   whether a node's `coins` is per-stage or per-node, how a `hullChange`
+   re-derives `formationSide`, and what the `retro.stats` **rebase** (not a bonus)
+   means for a converted hull.
 
 2. **Normalize the max-level stat basis.**
    The stages compare ships at LB0..LB3; an advisor compares them at level 120.
@@ -327,8 +442,11 @@ reverse-engineered by curve-fitting, which would be inventing a game rule.
 - **The top-level fields still mix stages.** They are preserved for compatibility
   and are now self-describing, but `basis.mixed` is `true` for 874 ships. Prefer
   `limitBreakStages` / `shipAtStage()`.
-- **Retrofit effects are still not normalized.** `retrofit.hasRetrofit` is a flag,
-  not an effect.
+- **Retrofit effects are normalized as DELTAS and are not applied.** `baseStats`,
+  `limitBreakStages`, `skillIds` and `equipmentSlots` stay pre-retrofit, and
+  `basis.retrofitApplied` is a literal `false`. Per-stage stat effects remain
+  prose-only, `coins` on a multi-stage node is ambiguous in the source, and the
+  non-`flat` `retro.stats` keys are a hull **rebase**, not a bonus.
 - **Lycoris and Fernando are community/wiki-derived** and cover ~85% of the
   roster. MrLar is the only source at 100%. Anything sourced from the former two
   inherits both a provenance downgrade and a coverage hole, and normalization

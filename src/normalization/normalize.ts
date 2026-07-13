@@ -21,6 +21,12 @@ import type {
   Equipment,
   FieldProvenance,
   ProvenanceMap,
+  RetrofitItemCost,
+  RetrofitNode,
+  RetrofitNodeStage,
+  RetrofitSkillChange,
+  RetrofitSlotChange,
+  RetrofitStatBonus,
   Ship,
   Skill,
   SourceIdentifiers,
@@ -30,6 +36,7 @@ import {
   ConflictRecord as ConflictRecordSchema,
   FormationSide,
   InvalidReference as InvalidReferenceSchema,
+  StatCode,
   UnmatchedRecord as UnmatchedRecordSchema,
 } from "./schemas.ts";
 
@@ -285,15 +292,403 @@ function parseFleetTech(ship: MrLarShip): Ship["fleetTech"] {
   return { collect, level, limitBreak };
 }
 
-function parseRetrofit(ship: MrLarShip): Ship["retrofit"] {
+/**
+ * The retrofit, as DELTAS.
+ *
+ * Nothing here is applied to `baseStats`, `limitBreakStages` or `skillIds`. The
+ * record stays PRE-RETROFIT and `basis.retrofitApplied` is a literal `false`, so
+ * a consumer that wants the retrofitted ship has to apply these itself, on
+ * purpose.
+ *
+ * The source is unusually clean — across all 107 retrofit ships there are zero
+ * duplicate node ids, zero dangling parent references, zero cycles, and every
+ * one of the 134 skill ids resolves. So this parser does not repair anything; it
+ * asserts, and warns if the source ever stops being clean.
+ */
+/**
+ * `retro` keys we deliberately model. Anything else is surfaced in
+ * `unsupportedFields` so a new upstream field cannot slip in unnoticed.
+ */
+const MODELLED_RETRO_FIELDS = new Set([
+  "id",
+  "min_level",
+  "min_lb",
+  "power_bonus",
+  "hull",
+  "stats",
+  "skills",
+  "slots",
+  "nodes",
+  "ghost_equipment",
+]);
+
+/**
+ * Node ids that sit on a dependency cycle, found with an iterative colour-marking
+ * DFS (white / grey / black). Reported, never repaired.
+ */
+function findCyclicNodeIds(nodes: readonly RetrofitNode[]): string[] {
+  const parents = new Map(nodes.map((n) => [n.nodeId, n.parentNodeIds]));
+  const state = new Map<string, "visiting" | "done">();
+  const cyclic = new Set<string>();
+
+  for (const root of nodes) {
+    if (state.get(root.nodeId) === "done") continue;
+    // `enter` marks the node grey on the way down; the paired `exit` frame blacks
+    // it out on the way back up, so a grey hit is a true back-edge, not a diamond.
+    const stack: Array<{ id: string; enter: boolean }> = [{ id: root.nodeId, enter: true }];
+    while (stack.length > 0) {
+      const frame = stack.pop()!;
+      if (!frame.enter) {
+        state.set(frame.id, "done");
+        continue;
+      }
+      const seen = state.get(frame.id);
+      if (seen === "done") continue;
+      if (seen === "visiting") {
+        cyclic.add(frame.id);
+        continue;
+      }
+      state.set(frame.id, "visiting");
+      stack.push({ id: frame.id, enter: false });
+      for (const parent of parents.get(frame.id) ?? []) {
+        // A dangling parent is a missing-parent problem, not a cycle.
+        if (!parents.has(parent)) continue;
+        if (state.get(parent) === "visiting") cyclic.add(parent);
+        else if (state.get(parent) !== "done") stack.push({ id: parent, enter: true });
+      }
+    }
+  }
+  return [...cyclic].sort();
+}
+
+function parseRetrofit(
+  ship: MrLarShip,
+  hullId: number,
+  cost: unknown,
+  warn: (message: string) => void,
+): Ship["retrofit"] {
   if (!isRecord(ship.retro)) {
-    return { hasRetrofit: (ship.flags & SHIP_FLAG_RETRO) !== 0 };
+    return { hasRetrofit: (ship.flags & SHIP_FLAG_RETRO) !== 0, effects: null };
   }
   const r = ship.retro as Record<string, unknown>;
-  const info: Ship["retrofit"] = { hasRetrofit: true };
+
+  const info: Ship["retrofit"] = { hasRetrofit: true, effects: null };
   if (typeof r["id"] === "number") info.retrofitId = r["id"];
   if (typeof r["min_level"] === "number") info.minLevel = r["min_level"];
   if (typeof r["min_lb"] === "number") info.minLimitBreak = r["min_lb"];
+
+  /* -- stat bonuses ------------------------------------------------------- */
+  // ONLY `retro.stats.flat` is a bonus. Every other key on `retro.stats` is a
+  // hull-conversion REBASE (a new base stat block plus growth for the converted
+  // hull) or a nested alternate form (`ddg_m`). Merging those in would
+  // double-count a rebase as a bonus — Mogami's `hp: 1840` is her retrofitted
+  // BASE, not a +1840 bonus. So they are named and left alone.
+  const statsRaw = isRecord(r["stats"]) ? (r["stats"] as Record<string, unknown>) : {};
+  const flat = isRecord(statsRaw["flat"]) ? (statsRaw["flat"] as Record<string, unknown>) : {};
+
+  const statBonuses: RetrofitStatBonus[] = [];
+  const unsupportedStatFields: string[] = [];
+  for (const [key, value] of Object.entries(flat)) {
+    const stat = StatCode.safeParse(key);
+    if (!stat.success) {
+      // A stat code outside the canonical vocabulary is REPORTED, never mapped
+      // onto a neighbouring code.
+      unsupportedStatFields.push(`flat.${key}`);
+      warn(`retrofit: stat bonus uses unsupported stat code "${key}"`);
+      continue;
+    }
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      unsupportedStatFields.push(`flat.${key}`);
+      warn(`retrofit: stat bonus "${key}" is not a finite number`);
+      continue;
+    }
+    statBonuses.push({ stat: stat.data, value });
+  }
+  for (const key of Object.keys(statsRaw)) {
+    if (key === "flat") continue;
+    unsupportedStatFields.push(key);
+  }
+  statBonuses.sort((a, b) => a.stat.localeCompare(b.stat));
+  unsupportedStatFields.sort();
+
+  /* -- skill changes ------------------------------------------------------ */
+  // The source states add vs replace outright; both ids are kept. A consumer
+  // told only "the ship gains N" could not know it also LOSES M.
+  const skillChanges: RetrofitSkillChange[] = [];
+  const skillsRaw = Array.isArray(r["skills"]) ? r["skills"] : [];
+  for (const entry of skillsRaw) {
+    if (!isRecord(entry)) continue;
+    const withId = entry["with"];
+    if (typeof withId !== "number") {
+      warn("retrofit: skill change has no `with` id; skipped");
+      continue;
+    }
+    const replaceId = entry["replace"];
+    if (typeof replaceId === "number") {
+      skillChanges.push({ kind: "replaced", skillId: withId, replacesSkillId: replaceId });
+    } else if (replaceId === null || replaceId === undefined) {
+      skillChanges.push({ kind: "added", skillId: withId, replacesSkillId: null });
+    } else {
+      // The source stopped being expressible. The change is still RECORDED, as
+      // `unknown` — dropping it would silently lose a skill the retrofit grants.
+      // No record in the current corpus reaches this branch.
+      skillChanges.push({ kind: "unknown", skillId: withId, replacesSkillId: null });
+      warn(
+        `retrofit: skill change for skill ${withId} has an unreadable \`replace\` (${typeof replaceId}); recorded as kind "unknown"`,
+      );
+    }
+  }
+
+  /* -- equipment slot changes --------------------------------------------- */
+  const equipmentSlotChanges: RetrofitSlotChange[] = [];
+  const slotsRaw = Array.isArray(r["slots"]) ? r["slots"] : [];
+  slotsRaw.forEach((entry, i) => {
+    if (!isRecord(entry)) return;
+    const s = entry as Record<string, unknown>;
+    // An empty `{}` means "this slot is untouched". It is not a change.
+    if (Object.keys(s).length === 0) return;
+    equipmentSlotChanges.push({
+      slotIndex: i + 1,
+      efficiencyDelta: typeof s["efficiency"] === "number" ? s["efficiency"] : null,
+      mountDelta: typeof s["base"] === "number" ? s["base"] : null,
+      preloadDelta: typeof s["preload"] === "number" ? s["preload"] : null,
+      equipmentTypes: Array.isArray(s["types"])
+        ? (s["types"].filter((n): n is number => typeof n === "number"))
+        : null,
+      defaultEquipmentId: typeof s["default_id"] === "number" ? s["default_id"] : null,
+    });
+  });
+
+  /* -- ghost equipment ---------------------------------------------------- */
+  const ghostEquipment: { equipmentId: number; level: number; efficiency: number }[] = [];
+  const ghostRaw = Array.isArray(r["ghost_equipment"]) ? r["ghost_equipment"] : [];
+  for (const entry of ghostRaw) {
+    if (!isRecord(entry)) continue;
+    const id = entry["id"];
+    if (typeof id !== "number") continue;
+    ghostEquipment.push({
+      equipmentId: id,
+      level: typeof entry["level"] === "number" ? entry["level"] : 0,
+      efficiency: typeof entry["efficiency"] === "number" ? entry["efficiency"] : 1,
+    });
+  }
+
+  /* -- the node graph ----------------------------------------------------- */
+  // Costs live in a SEPARATE file (`data/ship_retro_cost.json`), keyed ship id ->
+  // node letter. `descriptions` (in ships.json) and `items` (in the cost file)
+  // are index-aligned per node: both are per-STAGE, and the two lengths agree for
+  // every one of the 1225 nodes in the corpus. That alignment is what lets us zip
+  // them; where it ever fails we keep the prose and report, rather than pairing a
+  // description with somebody else's price.
+  const costRows = isRecord(cost) ? (cost as Record<string, unknown>) : {};
+
+  const nodes: RetrofitNode[] = [];
+  const nodesRaw = Array.isArray(r["nodes"]) ? r["nodes"] : [];
+  const seenNodeIds = new Set<string>();
+  const duplicateNodeIds: string[] = [];
+  for (const entry of nodesRaw) {
+    if (!isRecord(entry)) continue;
+    const letter = entry["letter"];
+    if (typeof letter !== "string" || letter === "") {
+      warn("retrofit: node has no `letter` id; skipped");
+      continue;
+    }
+    if (seenNodeIds.has(letter)) {
+      // Reported, and the duplicate is dropped rather than overwriting the first.
+      duplicateNodeIds.push(letter);
+      warn(`retrofit: duplicate node id "${letter}"; later node skipped`);
+      continue;
+    }
+    seenNodeIds.add(letter);
+
+    const requires = Array.isArray(entry["requires"])
+      ? entry["requires"].filter((p): p is string => typeof p === "string")
+      : [];
+
+    // PROSE, per stage. Preserved verbatim, NEVER parsed.
+    const descriptions: string[][] = Array.isArray(entry["descriptions"])
+      ? entry["descriptions"].map((d) =>
+          Array.isArray(d) ? d.filter((x): x is string => typeof x === "string") : [],
+        )
+      : [];
+
+    const costRow = isRecord(costRows[letter])
+      ? (costRows[letter] as Record<string, unknown>)
+      : null;
+    const itemsPerStage: RetrofitItemCost[][] = Array.isArray(costRow?.["items"])
+      ? (costRow["items"] as unknown[]).map((stage) =>
+          Array.isArray(stage)
+            ? stage
+                .filter(isRecord)
+                .flatMap((it) => {
+                  const id = it["id"];
+                  const amount = it["amount"];
+                  if (typeof id !== "number" || typeof amount !== "number") return [];
+                  return [{ itemId: id, amount }];
+                })
+                .sort((a, b) => a.itemId - b.itemId)
+            : [],
+        )
+      : [];
+
+    if (costRow === null) {
+      warn(`retrofit: node "${letter}" has no cost row; requirements unavailable`);
+    } else if (itemsPerStage.length !== descriptions.length) {
+      warn(
+        `retrofit: node "${letter}" has ${descriptions.length} description stage(s) but ${itemsPerStage.length} cost stage(s); items left off the unmatched stages`,
+      );
+    }
+
+    // One stage per description entry. The costs are zipped in only where the two
+    // agree, so a length mismatch loses the price, never misattributes it.
+    const stageCount = Math.max(descriptions.length, itemsPerStage.length);
+    const stages: RetrofitNodeStage[] = [];
+    for (let i = 0; i < stageCount; i += 1) {
+      stages.push({
+        stage: i + 1,
+        descriptions: descriptions[i] ?? [],
+        items: itemsPerStage.length === descriptions.length ? (itemsPerStage[i] ?? []) : [],
+      });
+    }
+
+    nodes.push({
+      nodeId: letter,
+      name: typeof entry["name"] === "string" ? entry["name"] : "",
+      // Sorted so the graph is byte-stable regardless of source ordering.
+      parentNodeIds: [...requires].sort(),
+      minLevel: typeof entry["min_level"] === "number" ? entry["min_level"] : 0,
+      minLimitBreak: typeof entry["min_lb"] === "number" ? entry["min_lb"] : 0,
+      position: {
+        x: typeof entry["x"] === "number" ? entry["x"] : 0,
+        y: typeof entry["y"] === "number" ? entry["y"] : 0,
+      },
+      iconRef: typeof entry["icon"] === "string" ? entry["icon"] : null,
+      isInfinite: entry["is_infinite"] === true,
+      stages,
+      requirements:
+        costRow === null
+          ? null
+          : {
+              coins: typeof costRow["coins"] === "number" ? costRow["coins"] : null,
+              duplicateCopies:
+                typeof costRow["copies"] === "number" ? costRow["copies"] : null,
+            },
+    });
+  }
+  // Deterministic order: by node id. The source's array order and the `x`/`y`
+  // grid are layout, not ordering, and must not be relied on for identity.
+  nodes.sort((a, b) => a.nodeId.localeCompare(b.nodeId));
+
+  // A parent that does not exist is a broken graph. Report it; do not invent it.
+  const missingParentNodeIds: string[] = [];
+  for (const node of nodes) {
+    for (const parent of node.parentNodeIds) {
+      if (!seenNodeIds.has(parent)) {
+        missingParentNodeIds.push(parent);
+        warn(`retrofit: node "${node.nodeId}" requires unknown node "${parent}"`);
+      }
+    }
+  }
+
+  // Cycles are REPORTED, never broken: a retrofit graph that cannot be completed
+  // is a source bug, and silently cutting an edge would hide it. Iterative DFS
+  // with an explicit stack — the graphs are tiny, but recursion on unvalidated
+  // source data is a bad habit.
+  const cyclicNodeIds = findCyclicNodeIds(nodes);
+  for (const id of cyclicNodeIds) {
+    warn(`retrofit: node "${id}" participates in a dependency cycle`);
+  }
+
+  /* -- hull change -------------------------------------------------------- */
+  // Nine ships change hull on retrofit (Fusou BB -> BBV, An Shan DD -> DDGv...).
+  // Recorded, never applied — and `formationSide` is DERIVED from the hull, so
+  // applying it later is not a one-field change.
+  const newHull = r["hull"];
+  const hullChange =
+    typeof newHull === "number" && newHull !== hullId
+      ? { from: resolveCatalog(HULL_TYPES, hullId), to: resolveCatalog(HULL_TYPES, newHull) }
+      : null;
+
+  /* -- summary ------------------------------------------------------------ */
+  // Every total is derived from the node/delta data above — never from prose.
+  const totalStatBonuses: Record<string, number> = {};
+  for (const bonus of statBonuses) {
+    totalStatBonuses[bonus.stat] = (totalStatBonuses[bonus.stat] ?? 0) + bonus.value;
+  }
+
+  const totalItems: Record<string, number> = {};
+  let stageCount = 0;
+  let totalCoins: number | null = null;
+  let totalDuplicateCopies: number | null = null;
+  for (const node of nodes) {
+    stageCount += node.stages.length;
+    for (const stage of node.stages) {
+      for (const item of stage.items) {
+        const key = String(item.itemId);
+        totalItems[key] = (totalItems[key] ?? 0) + item.amount;
+      }
+    }
+    // `coins` is a per-NODE scalar even when the node has several stages, and the
+    // source never says it is charged per stage. Counted once, exactly as stated.
+    if (node.requirements?.coins != null) {
+      totalCoins = (totalCoins ?? 0) + node.requirements.coins;
+    }
+    if (node.requirements?.duplicateCopies != null) {
+      totalDuplicateCopies = (totalDuplicateCopies ?? 0) + node.requirements.duplicateCopies;
+    }
+  }
+
+  const unsupportedFields = Object.keys(r)
+    .filter((k) => !MODELLED_RETRO_FIELDS.has(k))
+    .sort();
+
+  info.effects = {
+    minLevel: typeof r["min_level"] === "number" ? r["min_level"] : 0,
+    minLimitBreak: typeof r["min_lb"] === "number" ? r["min_lb"] : 0,
+    powerBonus: typeof r["power_bonus"] === "number" ? r["power_bonus"] : null,
+    retrofitShipId: typeof r["id"] === "number" ? r["id"] : null,
+    hullChange,
+    statBonuses,
+    skillChanges,
+    equipmentSlotChanges,
+    ghostEquipment,
+    nodes,
+    unsupportedStatFields,
+    unsupportedFields,
+    graph: {
+      duplicateNodeIds: [...duplicateNodeIds].sort(),
+      missingParentNodeIds: [...new Set(missingParentNodeIds)].sort(),
+      cyclicNodeIds,
+    },
+    summary: {
+      nodeCount: nodes.length,
+      stageCount,
+      totalStatBonuses,
+      addedSkillIds: skillChanges
+        .filter((s) => s.kind === "added")
+        .map((s) => s.skillId)
+        .sort((a, b) => a - b),
+      replacementSkillIds: skillChanges
+        .filter((s) => s.kind === "replaced")
+        .map((s) => s.skillId)
+        .sort((a, b) => a - b),
+      replacedSkillIds: skillChanges
+        .filter((s) => s.kind === "replaced")
+        .flatMap((s) => (s.replacesSkillId === null ? [] : [s.replacesSkillId]))
+        .sort((a, b) => a - b),
+      slotsChanged: equipmentSlotChanges.length,
+      totalCoins,
+      totalDuplicateCopies,
+      totalItems,
+    },
+  };
+
+  if (unsupportedStatFields.length > 0) {
+    warn(
+      `retrofit: ${unsupportedStatFields.length} unmodelled retro.stats field(s) [${unsupportedStatFields.join(", ")}] — a hull-conversion rebase or a nested alternate form, NOT a stat bonus`,
+    );
+  }
+
   return info;
 }
 
@@ -301,6 +696,7 @@ const MRLAR_SHIPS_PATH = "data/ships.json";
 const MRLAR_EQUIP_PATH = "data/equipments.json";
 const MRLAR_SKILLS_PATH = "data/skills.json";
 const MRLAR_AUGMENTS_PATH = "data/augments.json";
+const MRLAR_SHIP_RETRO_COST_PATH = "data/ship_retro_cost.json";
 const MRLAR_SHIP_ALIASES_PATH = "meta/ship_aliases.json";
 const MRLAR_EQUIP_ALIASES_PATH = "meta/equip_aliases.json";
 const RAWEN_SHIP_TEMPLATE_PATH = "EN/sharecfgdata/ship_data_template.json";
@@ -496,6 +892,15 @@ export function normalizeShips(sources: LoadedSources): {
       "retrofit",
       prov("mrlar-azur-lane-data", MRLAR_SHIPS_PATH, mrlarId, mrlar.commit),
     );
+    // The retrofit's COSTS come from a second MrLar file, so they carry their own
+    // provenance rather than hiding behind the ships.json entry above.
+    if (isRecord(mrlar.shipRetroCost[mrlarId])) {
+      add("retrofit", {
+        ...prov("mrlar-azur-lane-data", MRLAR_SHIP_RETRO_COST_PATH, mrlarId, mrlar.commit),
+        transformation:
+          "retrofit.effects.nodes[].requirements (coins, copies) and .stages[].items, joined to ships.json retro.nodes by node letter",
+      });
+    }
 
     // Cross-source provenance for name.en if raw EN or Fernando confirms it
     if (rawEnMatched.length > 0) {
@@ -623,6 +1028,9 @@ export function normalizeShips(sources: LoadedSources): {
       // Computed, not declared: with a single stage (the training Bulins) LB0 IS
       // the max stage, so there is nothing to mix.
       mixed: limitBreakStages.length > 1,
+      // Every stat, slot and skill on this record is PRE-RETROFIT. The retrofit
+      // is normalized as DELTAS under `retrofit.effects` and is never applied.
+      retrofitApplied: false,
     };
 
     const ship: Ship = {
@@ -646,7 +1054,12 @@ export function normalizeShips(sources: LoadedSources): {
       limitBreakStages,
       armor: parseArmor(limitBreakStages),
       fleetTech: parseFleetTech(mrShip),
-      retrofit: parseRetrofit(mrShip),
+      retrofit: parseRetrofit(
+        mrShip,
+        mrShip.hull,
+        mrlar.shipRetroCost[mrlarId],
+        (m) => warnings.push(m),
+      ),
       uniqueAugmentId: typeof mrShip.unique_aug === "number" ? mrShip.unique_aug : null,
       skinIds: Array.isArray(mrShip.skins)
         ? mrShip.skins.filter((n): n is number => typeof n === "number")
@@ -1216,6 +1629,28 @@ export function validateReferences(
           targetId: t,
           message: `ship ${ship.id} references unknown skill ${t}`,
         });
+      }
+    }
+    // A retrofit skill change names both the skill GAINED and the skill LOST, and
+    // both must resolve — a replacement pointing at a skill we do not have would
+    // make the retrofitted skill list underivable. Reported, never dropped.
+    for (const change of ship.retrofit.effects?.skillChanges ?? []) {
+      for (const [field, id] of [
+        ["retrofit.skillChanges.skillId", change.skillId],
+        ["retrofit.skillChanges.replacesSkillId", change.replacesSkillId],
+      ] as const) {
+        if (id === null) continue;
+        const t = String(id);
+        if (!skillIds.has(t)) {
+          problems.push({
+            entityType: "ship",
+            canonicalId: ship.id,
+            fromField: field,
+            targetType: "skill",
+            targetId: t,
+            message: `ship ${ship.id} retrofit references unknown skill ${t}`,
+          });
+        }
       }
     }
     // Note: slot defaultEquipmentId is not validated against the canonical

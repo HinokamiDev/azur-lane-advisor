@@ -686,38 +686,51 @@ const FACTS: readonly FactSpec[] = [
     shape: "structured",
     optimizerSafe: true,
     priority: "high",
-    note: "we store WHETHER and the gate, but nothing about WHAT it does",
+    note: "the gate to START a retrofit. What it DOES lives in `retrofit.effects`",
     present: (s) => s.retrofit.hasRetrofit,
   },
   {
     category: "limit-break / retrofit",
     fact: "retrofit NODE GRAPH",
-    status: "upstream-only",
-    normalizedField: null,
-    source: "MrLar retro.nodes[]; ShareCfg ship_data_trans (107 rows)",
+    status: "normalized",
+    normalizedField: "retrofit.effects.nodes[]",
+    source: "MrLar retro.nodes[]",
     shape: "structured",
-    optimizerSafe: false,
+    optimizerSafe: true,
     priority: "high",
-    note: "letter, name, requires[], min_level, min_lb, x/y, icon — a real DAG. Descriptions are prose, but the graph is not",
-    present: (s, c) => {
-      const r = (up(c, "mrlar", s) as Row | undefined)?.["retro"];
-      return obj(r) && arr(r["nodes"]);
-    },
+    note: "nodeId (source `letter`), parentNodeIds, per-node level/LB gate, x/y, icon — a real DAG, validated for duplicate ids, dangling parents and cycles",
+    present: (s) => (s.retrofit.effects?.nodes.length ?? 0) > 0,
   },
   {
     category: "limit-break / retrofit",
     fact: "retrofit stat / slot / skill changes",
-    status: "upstream-only",
-    normalizedField: null,
-    source: "MrLar retro.stats.flat, retro.slots[].efficiency, retro.skills[]",
+    status: "normalized",
+    normalizedField: "retrofit.effects.{statBonuses,equipmentSlotChanges,skillChanges}",
+    source: "MrLar retro.stats.flat, retro.slots[], retro.skills[]",
     shape: "structured",
-    optimizerSafe: false,
+    optimizerSafe: true,
     priority: "high",
-    note: "STRUCTURED: flat stat bonuses, slot efficiency deltas, and skill REPLACEMENT ({replace, with}). A retrofitted ship's real skill list differs from skillIds, and we do not model that at all",
-    present: (s, c) => {
-      const r = (up(c, "mrlar", s) as Row | undefined)?.["retro"];
-      return obj(r) && (obj(r["stats"]) || arr(r["skills"]) || arr(r["slots"]));
+    note: "DELTAS, not applied. Flat stat bonuses (canonical codes), slot efficiency/mount/type deltas, and skill add-vs-replace with BOTH ids kept. baseStats/limitBreakStages/skillIds stay PRE-retrofit",
+    present: (s) => {
+      const e = s.retrofit.effects;
+      return (
+        (e?.statBonuses.length ?? 0) > 0 ||
+        (e?.skillChanges.length ?? 0) > 0 ||
+        (e?.equipmentSlotChanges.length ?? 0) > 0
+      );
     },
+  },
+  {
+    category: "limit-break / retrofit",
+    fact: "retrofit COSTS (coins / blueprints / duplicates)",
+    status: "normalized",
+    normalizedField: "retrofit.effects.nodes[].{requirements,stages[].items}",
+    source: "MrLar data/ship_retro_cost.json",
+    shape: "structured",
+    optimizerSafe: true,
+    priority: "high",
+    note: "a SECOND file, joined by node letter. Items are PER-STAGE; `coins` is a per-node scalar the source never says is per-stage, so it is summed once per node and the ambiguity is left visible",
+    present: (s) => (s.retrofit.effects?.nodes ?? []).some((n) => n.requirements !== null),
   },
 
   /* -- acquisition ------------------------------------------------------- */
@@ -1070,6 +1083,7 @@ export interface ShipAudit {
     readonly absentHulls: readonly string[];
   }[];
   readonly limitBreak: LimitBreakCoverage;
+  readonly retrofit: RetrofitCoverage;
 }
 
 /**
@@ -1099,12 +1113,59 @@ export interface LimitBreakCoverage {
   readonly statsChangeBaseToMax: number;
   /** Ships whose top-level fields come from two different stages. */
   readonly mixedBasisShips: number;
-  /** Ships that have a retrofit whose EFFECT is still not normalized. */
-  readonly retrofitStillDeferred: number;
+  /** Ships that have a retrofit. Its EFFECT is normalized — see RetrofitCoverage. */
+  readonly retrofitShips: number;
   readonly armorCoded: number;
   readonly armorLabelled: number;
   /** Multi-stage ships whose stats are identical across stages (research/PR). */
   readonly statsUnchangedResearch: number;
+}
+
+/**
+ * What the normalized retrofit DELTAS actually cover.
+ *
+ * Every count here is read off `retrofit.effects` — the normalized data — not off
+ * the upstream source, so the audit reports what we MODEL, not what exists.
+ */
+export interface RetrofitCoverage {
+  readonly retrofitShips: number;
+  readonly totalNodes: number;
+  readonly totalStages: number;
+  /** node count -> ships. */
+  readonly nodeCountDistribution: Readonly<Record<string, number>>;
+  /** stages per node -> nodes. */
+  readonly stagesPerNodeDistribution: Readonly<Record<string, number>>;
+  readonly shipsWithStatBonuses: number;
+  /** canonical stat code -> ships granting it. */
+  readonly statBonusByCode: Readonly<Record<string, number>>;
+  readonly shipsWithSkillChanges: number;
+  readonly skillChangesAdded: number;
+  readonly skillChangesReplaced: number;
+  readonly skillChangesUnknown: number;
+  readonly shipsWithSlotChanges: number;
+  readonly slotChangesTotal: number;
+  /** Slot deltas by the kind of change the source structures. */
+  readonly slotChangeByKind: Readonly<Record<string, number>>;
+  readonly shipsWithGhostEquipment: number;
+  readonly shipsWithHullChange: number;
+  readonly nodesWithRequirements: number;
+  readonly nodesWithItemCosts: number;
+  readonly nodesMissingCostRow: number;
+  /** Graph validation, summed across ships. All zero on a healthy corpus. */
+  readonly duplicateNodeIds: number;
+  readonly missingParentNodeIds: number;
+  readonly cyclicNodeIds: number;
+  /** Retrofit skill ids that do not resolve against normalized skills. */
+  readonly unresolvedSkillIds: readonly string[];
+  /** Upstream `retro` / `retro.stats` keys we read but do NOT model. */
+  readonly unsupportedFields: Readonly<Record<string, number>>;
+  readonly examples: readonly {
+    readonly name: string;
+    readonly nodes: number;
+    readonly stages: number;
+    readonly statBonuses: string;
+    readonly skillChanges: string;
+  }[];
 }
 
 const STAT_KEYS = [
@@ -1163,9 +1224,7 @@ function buildLimitBreakCoverage(ships: readonly Ship[]): LimitBreakCoverage {
     slotsChangeBaseToMax: ships.filter((s) => changed(s, (st) => st.equipmentSlots)).length,
     statsChangeBaseToMax: ships.filter((s) => changed(s, (st) => st.stats)).length,
     mixedBasisShips: ships.filter((s) => s.basis.mixed).length,
-    // The retrofit FLAG is normalized; the retrofit EFFECT is not. These ships
-    // are the ones for which that still matters.
-    retrofitStillDeferred: ships.filter((s) => s.retrofit.hasRetrofit).length,
+    retrofitShips: ships.filter((s) => s.retrofit.hasRetrofit).length,
     armorCoded: ships.filter((s) => s.armor !== null).length,
     armorLabelled: ships.filter((s) => s.armor?.label != null).length,
     // Research / PR ships do not gain stats from limit break upstream. Their
@@ -1174,6 +1233,150 @@ function buildLimitBreakCoverage(ships: readonly Ship[]): LimitBreakCoverage {
       (s) => s.limitBreakStages.length > 1 && !changed(s, (st) => st.stats),
     ).length,
   };
+}
+
+function buildRetrofitCoverage(
+  ships: readonly Ship[],
+  skillIds: ReadonlySet<string>,
+): RetrofitCoverage {
+  const retro = ships.filter((s) => s.retrofit.effects !== null);
+
+  const nodeCountDistribution: Record<string, number> = {};
+  const stagesPerNodeDistribution: Record<string, number> = {};
+  const statBonusByCode: Record<string, number> = {};
+  const slotChangeByKind: Record<string, number> = {
+    efficiency: 0,
+    mount: 0,
+    preload: 0,
+    equipmentTypes: 0,
+    defaultEquipment: 0,
+  };
+  const unsupportedFields: Record<string, number> = {};
+  const unresolved = new Set<string>();
+
+  let totalNodes = 0;
+  let totalStages = 0;
+  let added = 0;
+  let replaced = 0;
+  let unknown = 0;
+  let slotChangesTotal = 0;
+  let nodesWithRequirements = 0;
+  let nodesWithItemCosts = 0;
+  let nodesMissingCostRow = 0;
+  let duplicateNodeIds = 0;
+  let missingParentNodeIds = 0;
+  let cyclicNodeIds = 0;
+
+  for (const ship of retro) {
+    const e = ship.retrofit.effects!;
+    totalNodes += e.nodes.length;
+    totalStages += e.summary.stageCount;
+    bump(nodeCountDistribution, String(e.nodes.length));
+
+    for (const node of e.nodes) {
+      bump(stagesPerNodeDistribution, String(node.stages.length));
+      if (node.requirements === null) nodesMissingCostRow += 1;
+      else nodesWithRequirements += 1;
+      if (node.stages.some((st) => st.items.length > 0)) nodesWithItemCosts += 1;
+    }
+
+    for (const bonus of e.statBonuses) bump(statBonusByCode, bonus.stat);
+
+    for (const change of e.skillChanges) {
+      if (change.kind === "added") added += 1;
+      else if (change.kind === "replaced") replaced += 1;
+      else unknown += 1;
+      for (const id of [change.skillId, change.replacesSkillId]) {
+        if (id !== null && !skillIds.has(String(id))) unresolved.add(String(id));
+      }
+    }
+
+    for (const slot of e.equipmentSlotChanges) {
+      slotChangesTotal += 1;
+      if (slot.efficiencyDelta !== null) bump(slotChangeByKind, "efficiency");
+      if (slot.mountDelta !== null) bump(slotChangeByKind, "mount");
+      if (slot.preloadDelta !== null) bump(slotChangeByKind, "preload");
+      if (slot.equipmentTypes !== null) bump(slotChangeByKind, "equipmentTypes");
+      if (slot.defaultEquipmentId !== null) bump(slotChangeByKind, "defaultEquipment");
+    }
+
+    for (const f of e.unsupportedFields) bump(unsupportedFields, `retro.${f}`);
+    for (const f of e.unsupportedStatFields) bump(unsupportedFields, `retro.stats.${f}`);
+
+    duplicateNodeIds += e.graph.duplicateNodeIds.length;
+    missingParentNodeIds += e.graph.missingParentNodeIds.length;
+    cyclicNodeIds += e.graph.cyclicNodeIds.length;
+  }
+
+  const byNumericKey = (o: Record<string, number>) =>
+    Object.fromEntries(Object.entries(o).sort((a, b) => Number(a[0]) - Number(b[0])));
+
+  // A hull-changing ship, a skill-replacing ship and a plain one — the three
+  // shapes a consumer has to handle.
+  const examples = retro
+    .filter((s) =>
+      ["An Shan", "Fusou", "Comet", "Portland", "Maury"].includes(s.names.en ?? ""),
+    )
+    .slice(0, 5)
+    .map((s) => {
+      const e = s.retrofit.effects!;
+      return {
+        name: s.names.en ?? "(unnamed)",
+        nodes: e.nodes.length,
+        stages: e.summary.stageCount,
+        statBonuses:
+          Object.entries(e.summary.totalStatBonuses)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([k, v]) => `${k}+${v}`)
+            .join(" ") || "(none)",
+        skillChanges:
+          e.skillChanges
+            .map((c) =>
+              c.kind === "replaced" ? `${c.replacesSkillId}->${c.skillId}` : `+${c.skillId}`,
+            )
+            .join(" ") || "(none)",
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  return {
+    retrofitShips: retro.length,
+    totalNodes,
+    totalStages,
+    nodeCountDistribution: byNumericKey(nodeCountDistribution),
+    stagesPerNodeDistribution: byNumericKey(stagesPerNodeDistribution),
+    shipsWithStatBonuses: retro.filter((s) => s.retrofit.effects!.statBonuses.length > 0).length,
+    statBonusByCode: Object.fromEntries(
+      Object.entries(statBonusByCode).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
+    ),
+    shipsWithSkillChanges: retro.filter((s) => s.retrofit.effects!.skillChanges.length > 0).length,
+    skillChangesAdded: added,
+    skillChangesReplaced: replaced,
+    skillChangesUnknown: unknown,
+    shipsWithSlotChanges: retro.filter(
+      (s) => s.retrofit.effects!.equipmentSlotChanges.length > 0,
+    ).length,
+    slotChangesTotal,
+    slotChangeByKind,
+    shipsWithGhostEquipment: retro.filter((s) => s.retrofit.effects!.ghostEquipment.length > 0)
+      .length,
+    shipsWithHullChange: retro.filter((s) => s.retrofit.effects!.hullChange !== null).length,
+    nodesWithRequirements,
+    nodesWithItemCosts,
+    nodesMissingCostRow,
+    duplicateNodeIds,
+    missingParentNodeIds,
+    cyclicNodeIds,
+    unresolvedSkillIds: [...unresolved].sort(),
+    unsupportedFields: Object.fromEntries(
+      Object.entries(unsupportedFields).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
+    ),
+    examples,
+  };
+}
+
+function bump(counter: Record<string, number>, key: string): void {
+  counter[key] = (counter[key] ?? 0) + 1;
 }
 
 export function auditShips(projectRoot: string): ShipAudit {
@@ -1202,6 +1405,17 @@ export function auditShips(projectRoot: string): ShipAudit {
   const shipsPath = resolve(projectRoot, `${MASTER_DIR_REL}/ships.json`);
   const ships = z.array(Ship).parse(JSON.parse(readFileSync(shipsPath, "utf8")));
   if (ships.length === 0) throw new ShipAuditError("normalized ships.json is empty");
+
+  // Retrofit skill changes are checked against the NORMALIZED skill set, so the
+  // audit reports a dangling reference rather than assuming every id resolves.
+  const skillsPath = resolve(projectRoot, `${MASTER_DIR_REL}/skills.json`);
+  const normalizedSkillIds = new Set<string>(
+    existsSync(skillsPath)
+      ? asRows(readJson(skillsPath)).flatMap((row) =>
+          typeof row["id"] === "string" ? [row["id"]] : [],
+        )
+      : [],
+  );
 
   const readRows = (rel: string): Row[] => {
     const path = resolve(projectRoot, rel);
@@ -1292,6 +1506,7 @@ export function auditShips(projectRoot: string): ShipAudit {
       assets: ships.filter((s) => corpus.assets.has(s.id)).length,
     },
     limitBreak: buildLimitBreakCoverage(ships),
+    retrofit: buildRetrofitCoverage(ships, normalizedSkillIds),
     statPresence: STAT_KEYS.map((stat) => {
       const missingShips = ships.filter(
         (s) => !num((s.baseStats as Row | null)?.[stat] ?? null),
@@ -1410,13 +1625,85 @@ export function formatShipAudit(audit: ShipAudit): string {
   line("  but must never be scaled, summed or buffed.");
   line();
 
-  line("!! RETROFIT EFFECTS ARE STILL NOT NORMALIZED");
-  line(`   ships with a retrofit         ${lb.retrofitStillDeferred}`);
-  line("   `retrofit.hasRetrofit` and the level/LB gate are normalized. The EFFECT");
-  line("   is not: MrLar `retro` carries flat stat bonuses, slot efficiency deltas,");
-  line("   a skill REPLACEMENT and a node DAG, and none of it is modelled. A");
-  line("   retrofitted ship's real skill list therefore still differs from");
-  line("   `skillIds`, and is not derivable. THIS IS THE NEXT SLICE.");
+  const rt = audit.retrofit;
+  const dist = (d: Readonly<Record<string, number>>) =>
+    Object.entries(d)
+      .map(([k, v]) => `${k}: ${v}`)
+      .join("  ");
+
+  line("Retrofit effects (NORMALIZED AS DELTAS)");
+  line(`  ships with a retrofit          ${rt.retrofitShips} / ${audit.totalShips}`);
+  line(`  retrofit nodes                 ${rt.totalNodes}`);
+  line(`  buyable stages                 ${rt.totalStages}`);
+  line(`  nodes per ship                 ${dist(rt.nodeCountDistribution)}`);
+  line(`  stages per node                ${dist(rt.stagesPerNodeDistribution)}`);
+  line("  A node is NOT atomic: it has 1-3 stages, and each stage has its own");
+  line("  description and its own item cost.");
+  line();
+  line("  stat bonuses");
+  line(`    ships with stat bonuses      ${rt.shipsWithStatBonuses} / ${rt.retrofitShips}`);
+  line(`    by stat code                 ${dist(rt.statBonusByCode)}`);
+  line("    Canonical stat codes only. An unknown code is REPORTED, never mapped");
+  line("    onto a neighbouring stat.");
+  line();
+  line("  skill changes");
+  line(`    ships with skill changes     ${rt.shipsWithSkillChanges} / ${rt.retrofitShips}`);
+  line(`    added / replaced / unknown   ${rt.skillChangesAdded} / ${rt.skillChangesReplaced} / ${rt.skillChangesUnknown}`);
+  line(
+    `    unresolved skill ids         ${rt.unresolvedSkillIds.length === 0 ? "0" : rt.unresolvedSkillIds.join(", ")}`,
+  );
+  line("    A replacement keeps BOTH ids: the skill gained AND the skill lost. The");
+  line("    source has no notion of a skill-level UPGRADE, so none is invented.");
+  line();
+  line("  equipment slot changes");
+  line(`    ships with slot changes      ${rt.shipsWithSlotChanges} / ${rt.retrofitShips}`);
+  line(`    slot deltas                  ${rt.slotChangesTotal}`);
+  line(`    by kind                      ${dist(rt.slotChangeByKind)}`);
+  line(`    ships gaining ghost equip    ${rt.shipsWithGhostEquipment}`);
+  line(`    ships CHANGING HULL          ${rt.shipsWithHullChange}  (e.g. Fusou BB -> BBV)`);
+  line();
+  line("  requirements (MrLar data/ship_retro_cost.json, joined by node letter)");
+  line(`    nodes with a cost row        ${rt.nodesWithRequirements} / ${rt.totalNodes}`);
+  line(`    nodes with item costs        ${rt.nodesWithItemCosts}`);
+  line(`    nodes MISSING a cost row     ${rt.nodesMissingCostRow}`);
+  line("    Items are PER-STAGE. `coins` is a per-node scalar the source never");
+  line("    says is per-stage, so it is summed once per node and left ambiguous.");
+  line();
+  line("  node graph validation");
+  line(`    duplicate node ids           ${rt.duplicateNodeIds}`);
+  line(`    dangling parent ids          ${rt.missingParentNodeIds}`);
+  line(`    dependency cycles            ${rt.cyclicNodeIds}`);
+  line("    Nodes are sorted by nodeId and parents are sorted, so the graph is");
+  line("    byte-stable. A cycle would be REPORTED, never silently broken.");
+  line();
+  if (Object.keys(rt.unsupportedFields).length > 0) {
+    line("  unmodelled upstream fields (READ, reported, NOT guessed)");
+    for (const [field, count] of Object.entries(rt.unsupportedFields)) {
+      line(`    ${field.padEnd(28)} ${count}`);
+    }
+    line("    `retro.stats.*` other than `flat` are NOT bonuses: they are a");
+    line("    hull-conversion REBASE (a new base stat block for the converted hull)");
+    line("    or a nested alternate form (`ddg_m`). Merging them into statBonuses");
+    line("    would double-count a rebase as a bonus, so only the names are kept.");
+    line();
+  }
+  if (rt.examples.length > 0) {
+    line("  examples");
+    for (const ex of rt.examples) {
+      line(`    ${ex.name.padEnd(10)} ${ex.nodes} nodes / ${ex.stages} stages`);
+      line(`      stats  ${ex.statBonuses}`);
+      line(`      skills ${ex.skillChanges}`);
+    }
+    line();
+  }
+  line("!! RETROFIT EFFECTS ARE NORMALIZED AS DELTAS; THEY ARE NOT AUTOMATICALLY");
+  line("   APPLIED TO SHIP STATS, SKILLS OR SLOTS YET.");
+  line("   `baseStats`, `limitBreakStages`, `skillIds` and `equipmentSlots` are all");
+  line("   PRE-RETROFIT, and `basis.retrofitApplied` is a literal `false` saying so");
+  line("   in the data itself. A retrofitted ship's real skill list is now DERIVABLE");
+  line("   — apply `retrofit.effects.skillChanges` to `skillIds` — but deriving it");
+  line("   is the consumer's deliberate act, not something normalization did behind");
+  line("   its back.");
   line();
 
   line("STAT BLOCK IS SPARSE BY HULL — now documented, with a safe accessor");
@@ -1506,10 +1793,13 @@ export function formatShipAudit(audit: ShipAudit): string {
   line("     sortie cost. ShareCfg ship_data_breakout is an empty stub, so MrLar is");
   line("     the only source and there is no conflict to reconcile.");
   line();
-  line("  3. Normalize the retrofit effect (MrLar retro).");
-  line("     flat stat bonuses, slot efficiency deltas, skill REPLACEMENT, and the");
-  line("     node DAG. 107 ships have a retrofit and we currently store only a");
-  line("     boolean — so a retrofitted ship's real skill list is not even derivable.");
+  line("  3. Derive APPLIED ship state for a selected limit-break + retrofit state.");
+  line("     The retrofit deltas are now normalized (above) but nothing applies them.");
+  line("     The next slice is a pure function — (ship, lbStage, retrofitNodes) -> the");
+  line("     ship as it actually is — layering the deltas over one coherent stage.");
+  line("     It must resolve, EXPLICITLY: whether a node's `coins` is per-stage or");
+  line("     per-node, how a hull change re-derives `formationSide`, and what the");
+  line("     `retro.stats` REBASE (not a bonus) means for a converted hull.");
   line();
   line("  Deliberately NOT next: stat GROWTH projection. The coefficients exist");
   line("  (MrLar stats[].scaling), but the level formula that consumes them is in NO");

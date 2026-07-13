@@ -122,11 +122,268 @@ export const ShipFleetTech = z.object({
   }).nullable(),
 });
 
+/**
+ * The canonical stat vocabulary.
+ *
+ * Shared by the skill effect layer and by retrofit stat bonuses, so the two can
+ * never disagree about what "fp" means. Every stat code the retrofit source uses
+ * (`aa asw avi eva fp hit hp rld spd trp`) is in here; a code that is NOT is
+ * reported as unsupported rather than mapped onto a neighbour.
+ */
+export const StatCode = z.enum([
+  "fp",
+  "trp",
+  "avi",
+  "aa",
+  "rld",
+  "eva",
+  "hit",
+  "asw",
+  "spd",
+  "hp",
+  "crit_rate",
+  "crit_damage",
+]);
+export type StatCode = z.infer<typeof StatCode>;
+
+/* ---------------------------------------------------------------------------
+ * Retrofit.
+ *
+ * Normalized as DELTAS. Nothing here is applied to `baseStats`,
+ * `limitBreakStages` or `skillIds` — those remain PRE-RETROFIT, and
+ * `ship.basis.retrofitApplied` says so in the data itself.
+ * ------------------------------------------------------------------------- */
+
+/** A flat stat bonus the retrofit grants. Canonical stat codes only. */
+export const RetrofitStatBonus = z.object({
+  stat: StatCode,
+  value: z.number(),
+});
+export type RetrofitStatBonus = z.infer<typeof RetrofitStatBonus>;
+
+/**
+ * A skill the retrofit changes.
+ *
+ * The source distinguishes the two cases outright, so we do too rather than
+ * collapsing them: `{replace: null, with: N}` ADDS a skill, `{replace: M, with: N}`
+ * REPLACES M with N. Both ids are preserved — a consumer that only learns "the
+ * ship gains N" cannot work out that it also LOSES M.
+ *
+ * `upgraded` is deliberately absent: the source has no notion of a skill LEVEL
+ * upgrade on retrofit, and inventing a distinction it does not make would be a
+ * guess. `unknown` exists only as an escape hatch — it is emitted when `with` is
+ * present but `replace` is neither a number nor null, i.e. the source stopped
+ * being expressible. No record in the current corpus is `unknown`.
+ */
+export const RetrofitSkillChange = z.object({
+  kind: z.enum(["added", "replaced", "unknown"]),
+  /** The skill the retrofit grants. Always present. */
+  skillId: z.number().int(),
+  /** The skill it displaces. Non-null exactly when `kind` is `replaced`. */
+  replacesSkillId: z.number().int().nullable(),
+});
+export type RetrofitSkillChange = z.infer<typeof RetrofitSkillChange>;
+
+/**
+ * A change the retrofit makes to ONE equipment slot.
+ *
+ * Every field is null when the source states no change for it. `slotIndex` is
+ * 1-based and lines up with `equipmentSlots[].slotIndex`.
+ */
+export const RetrofitSlotChange = z.object({
+  slotIndex: z.number().int(),
+  /** Additive: the source states `+0.25`, meaning +25 percentage points. */
+  efficiencyDelta: z.number().nullable(),
+  /** Additive change to the mount count (`base` upstream). */
+  mountDelta: z.number().int().nullable(),
+  preloadDelta: z.number().int().nullable(),
+  /** A REPLACEMENT list of allowed equipment types, not a delta. */
+  equipmentTypes: z.array(z.number().int()).nullable(),
+  defaultEquipmentId: z.number().int().nullable(),
+});
+export type RetrofitSlotChange = z.infer<typeof RetrofitSlotChange>;
+
+/** One item stack a retrofit stage costs. `itemId` is a MrLar `items.json` id. */
+export const RetrofitItemCost = z.object({
+  itemId: z.number().int(),
+  amount: z.number().int(),
+});
+export type RetrofitItemCost = z.infer<typeof RetrofitItemCost>;
+
+/**
+ * One STAGE of a node — the unit the player actually buys.
+ *
+ * A node is not atomic. 371 of the 1225 nodes in the corpus have two or three
+ * stages (Maury's "Torpedo Enhancement III" has three), and each stage has its
+ * OWN description and its OWN item cost. The two arrays are index-aligned in the
+ * source — `nodes[].descriptions.length === cost[letter].items.length` holds for
+ * every one of the 1225 nodes — which is what lets us zip them together here.
+ *
+ * `descriptions` is PROSE and is preserved verbatim, NEVER parsed. The stat
+ * effect of a stage exists only as prose ("+5 trp"); the structured totals live
+ * in `statBonuses` at the retrofit level. Splitting those totals back across
+ * stages by reading the prose would be an invention, so a per-stage stat bonus
+ * is simply not available.
+ */
+export const RetrofitNodeStage = z.object({
+  /** 1-based, matching the source's array order. */
+  stage: z.number().int(),
+  /** PROSE, verbatim. NEVER parsed. */
+  descriptions: z.array(z.string()),
+  /** This stage's own item cost. Sorted by `itemId`. */
+  items: z.array(RetrofitItemCost),
+});
+export type RetrofitNodeStage = z.infer<typeof RetrofitNodeStage>;
+
+/**
+ * What a node costs, beyond its per-stage items.
+ *
+ * From MrLar `data/ship_retro_cost.json`, a SEPARATE file from `ships.json`,
+ * keyed ship id -> node letter. Every one of the 1225 nodes has a cost row.
+ *
+ * `coins` is a single scalar even on a multi-stage node, while `items` is
+ * per-stage. The source does not say whether that scalar is charged per stage or
+ * once for the whole node, so it is recorded EXACTLY as stated and never
+ * multiplied out. A consumer that needs the true coin total must resolve that
+ * ambiguity deliberately.
+ */
+export const RetrofitNodeRequirements = z.object({
+  coins: z.number().int().nullable(),
+  /** Duplicate copies of the ship (bulins) the node consumes. 0 or 1 in corpus. */
+  duplicateCopies: z.number().int().nullable(),
+});
+export type RetrofitNodeRequirements = z.infer<typeof RetrofitNodeRequirements>;
+
+/**
+ * One node of the retrofit graph.
+ *
+ * Identity is the source's own `letter` (A, B, C …), which is unique within a
+ * ship and stable across syncs. `parentNodeIds` is the source's `requires`.
+ * `minLevel` / `minLimitBreak` are the node's OWN gate, distinct from the
+ * retrofit-level gate.
+ */
+export const RetrofitNode = z.object({
+  /** The source `letter`. Unique within the ship. */
+  nodeId: z.string().min(1),
+  name: z.string(),
+  /** Source `requires`. Empty for a root node. Sorted. */
+  parentNodeIds: z.array(z.string()),
+  minLevel: z.number().int(),
+  minLimitBreak: z.number().int(),
+  /** The source's own grid position. Layout only — it is not the ordering. */
+  position: z.object({ x: z.number(), y: z.number() }),
+  iconRef: z.string().nullable(),
+  /** The source's `is_infinite`. Four nodes in the corpus carry it. */
+  isInfinite: z.boolean(),
+  /** The buyable stages, in source order. Never empty. */
+  stages: z.array(RetrofitNodeStage),
+  /** Null when the cost file has no row for this node. */
+  requirements: RetrofitNodeRequirements.nullable(),
+});
+export type RetrofitNode = z.infer<typeof RetrofitNode>;
+
+/** Equipment the retrofit grants implicitly (source `ghost_equipment`). */
+export const RetrofitGhostEquipment = z.object({
+  equipmentId: z.number().int(),
+  level: z.number().int(),
+  efficiency: z.number(),
+});
+
+/** Rolled-up totals. Derived from the node/delta data, never from prose. */
+export const RetrofitSummary = z.object({
+  nodeCount: z.number().int(),
+  /** Every stage of every node — the number of steps the player actually buys. */
+  stageCount: z.number().int(),
+  /** Sum of `statBonuses`, keyed by canonical stat code. */
+  totalStatBonuses: z.record(z.string(), z.number()),
+  addedSkillIds: z.array(z.number().int()),
+  /** The NEW skill ids of a replacement. */
+  replacementSkillIds: z.array(z.number().int()),
+  /** The OLD skill ids a replacement displaces. */
+  replacedSkillIds: z.array(z.number().int()),
+  slotsChanged: z.number().int(),
+  /**
+   * Sum of every node's `coins`, each counted ONCE regardless of stage count —
+   * because the source's per-node scalar does not say it is per-stage. Null when
+   * no node has a cost row.
+   */
+  totalCoins: z.number().int().nullable(),
+  /** Duplicate copies summed across nodes. */
+  totalDuplicateCopies: z.number().int().nullable(),
+  /** Every stage's items summed, keyed by item id (stringified for stability). */
+  totalItems: z.record(z.string(), z.number()),
+});
+export type RetrofitSummary = z.infer<typeof RetrofitSummary>;
+
+export const RetrofitEffects = z.object({
+  /** Gate to begin the retrofit at all. */
+  minLevel: z.number().int(),
+  minLimitBreak: z.number().int(),
+  powerBonus: z.number().nullable(),
+  /** The source's id for the retrofitted ship, when it states one. */
+  retrofitShipId: z.number().int().nullable(),
+  /**
+   * The retrofit CHANGES THE HULL for nine ships (e.g. Fusou BB -> BBV, An Shan
+   * DD -> DDGv). Recorded, never applied — and note that `formationSide` is
+   * derived from the hull, so applying it later is not a one-field change.
+   */
+  hullChange: z.object({ from: IntCodeRef, to: IntCodeRef }).nullable(),
+  statBonuses: z.array(RetrofitStatBonus),
+  skillChanges: z.array(RetrofitSkillChange),
+  equipmentSlotChanges: z.array(RetrofitSlotChange),
+  ghostEquipment: z.array(RetrofitGhostEquipment),
+  nodes: z.array(RetrofitNode),
+  /**
+   * Keys on the source's `retro.stats` OTHER than `flat`, which we can see but
+   * deliberately do NOT model.
+   *
+   * They are not bonuses. They are a hull-conversion REBASE — a whole new base
+   * stat block plus growth for the converted hull (Mogami's `hp: 1840` is her
+   * retrofitted BASE, not a +1840 bonus) — or a nested alternate form (`ddg_m`,
+   * the DDG main-fleet variant of the An Shan class, which carries its own
+   * stats, scaling and skill changes).
+   *
+   * Merging any of it into `statBonuses` would double-count a rebase as a bonus,
+   * so only the FIELD NAMES are kept. The values are left in the source until
+   * the semantics are understood, and the audit reports every one of them.
+   */
+  unsupportedStatFields: z.array(z.string()),
+  /**
+   * Keys on `retro` itself that we read but do not model (`date`, `tags`,
+   * `gift_dislike`). Named so the audit can report them instead of them
+   * vanishing silently.
+   */
+  unsupportedFields: z.array(z.string()),
+  /**
+   * The result of validating the node graph, carried WITH the data.
+   *
+   * The corpus is clean today (zero duplicate ids, zero dangling parents, zero
+   * cycles), so these are all empty. They exist so that if the source ever
+   * regresses, the breakage is visible in the data itself rather than only in a
+   * log line nobody reads. A cycle is REPORTED, never broken.
+   */
+  graph: z.object({
+    duplicateNodeIds: z.array(z.string()),
+    missingParentNodeIds: z.array(z.string()),
+    /** Node ids that participate in a dependency cycle. */
+    cyclicNodeIds: z.array(z.string()),
+  }),
+  summary: RetrofitSummary,
+});
+export type RetrofitEffects = z.infer<typeof RetrofitEffects>;
+
 export const RetrofitInfo = z.object({
   hasRetrofit: z.boolean(),
   retrofitId: z.number().int().optional(),
   minLevel: z.number().int().optional(),
   minLimitBreak: z.number().int().optional(),
+  /**
+   * The retrofit's actual effects, as DELTAS. Null when the ship has none.
+   *
+   * Additive: the fields above are unchanged, so every existing consumer keeps
+   * working.
+   */
+  effects: RetrofitEffects.nullable(),
 });
 
 /* ---------------------------------------------------------------------------
@@ -209,6 +466,15 @@ export const ShipFieldBasis = z.object({
   skillIds: FieldBasis,
   /** True when the above do not all agree for this ship. */
   mixed: z.boolean(),
+  /**
+   * ALWAYS FALSE, and it is a literal so it cannot quietly become true.
+   *
+   * Every stat, slot and skill on this record — top-level AND in
+   * `limitBreakStages` — is PRE-RETROFIT. `retrofit.effects` holds the retrofit
+   * as DELTAS and nothing applies them. A consumer that wants the retrofitted
+   * ship must apply them itself, deliberately.
+   */
+  retrofitApplied: z.literal(false),
 });
 export type ShipFieldBasis = z.infer<typeof ShipFieldBasis>;
 
@@ -396,22 +662,6 @@ export type SkillParameter = z.infer<typeof SkillParameter>;
  * buffed quantities in the prose but have NO `baseStats` counterpart, so a
  * consumer must not assume every code resolves against a ship's base stats.
  */
-export const StatCode = z.enum([
-  "fp",
-  "trp",
-  "avi",
-  "aa",
-  "rld",
-  "eva",
-  "hit",
-  "asw",
-  "spd",
-  "hp",
-  "crit_rate",
-  "crit_damage",
-]);
-export type StatCode = z.infer<typeof StatCode>;
-
 /**
  * An effect INFERRED FROM ENGLISH DESCRIPTION TEXT. Not structured game data.
  *
