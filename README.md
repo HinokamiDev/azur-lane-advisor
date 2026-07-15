@@ -64,6 +64,13 @@ Implemented:
   source-stated `0` stays `0`, and it can never return `NaN`. It models **only**
   flat stat lines — **no** weapon DPS, aircraft performance, gear skills, or
   allocation. Account copy enhancement is passed in later by the fit engine.
+- **Ship Demand Profile v0** (`src/ship-state/demand.ts`) —
+  `getShipDemandProfile(appliedState)` returns a deterministic, explainable
+  profile of which equipment stats a ship wants and why, from hull type,
+  formation side, applied equipment slots, and accepted **self** skill buffs.
+  Weights are capped at 1.0 and never `NaN`; it reads **only** Applied Ship
+  State. This is the demand side of a future fit engine — it does **not** score
+  equipment, model weapon DPS, or allocate anything.
 - **Advisor v0** (`src/advisor/`, Advisor tab, `GET /api/advisor/fleets`) — an
   **explainable heuristic**, *not an optimizer*. It answers "what should I improve
   in my saved fleets?": which positions are empty, which assigned ships look

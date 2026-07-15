@@ -423,6 +423,52 @@ normalization already used. Five hulls (`torpedo_ship`, `cargo_ship`, …) have 
 - **Efficiency is floating point.** Signed deltas are applied as stated; compare
   with a tolerance, not `===`.
 
+## Ship Demand Profile v0
+
+`src/ship-state/demand.ts` — `getShipDemandProfile(appliedState, ctx?)`. This is
+the **demand** side of a future Equipment Fit Engine, the counterpart to the
+[Equipment Stat Contribution Model](equipment-data-inventory.md#equipment-stat-contribution-model-v0)
+(supply). The next slice matches supply × demand; this one does not.
+
+**What it does.** Given an Applied Ship State, it returns a deterministic,
+explainable profile — `{ shipId, name, hullType, formationSide, statDemands[],
+roleHints[], warnings[], confidence }` — where each `statDemand` is
+`{ stat, weight, reason[], source }`. `weight` is a comparable signal on `0..1`,
+aggregated across sources and **capped at 1.0**, never `NaN`. Demands are sorted
+by descending weight; a stat with no demand is omitted, not zeroed.
+
+**What signals it uses (reliable data only):**
+
+1. **Hull type** — broad, documented per-hull priorities (CV → AVI; BB → FP;
+   DD → TRP/EVA/RLD; CL/CA/CB → FP/AA/HP; SS/SSV → TRP/OXY/RLD). Weights are
+   coarse on purpose (high ≈ 0.8–0.9, medium ≈ 0.4–0.6) and are the documented,
+   non-overfit part of the model.
+2. **Formation side** — a small adjustment: `main` weights damage + HP, `vanguard`
+   weights survival (EVA/HP/AA), `submarine` nudges TRP/OXY.
+3. **Applied equipment slots** — a slot's equipment types imply demand (aircraft
+   → AVI, torpedo → TRP, main gun → FP, AA → AA, depth charge → ASW, auxiliary →
+   a small survival nudge). Presence-based, so several slots of one family cannot
+   inflate a stat past the cap.
+4. **Accepted skill effects** — an accepted **self** stat-buff (`inferredEffects`
+   with `target.kind: "self"`) nudges that stat up by a small amount. A
+   `fleet-all` / `fleet-hull` buff adds a `support-buffer` role hint and, unless
+   the ship's own hull is a target and the caster is not excluded, contributes
+   **no self demand**. `deferred-known` / `unclassified` clauses add **no** demand
+   and are reported as warnings.
+
+**Why it is heuristic.** Hull/side/slot priorities are a coarse, documented
+opinion, not a game rule; `oxygen` demand is submarine-only; `crit_rate` /
+`crit_damage` can be demanded by a skill effect but **no equipment stat supplies
+them today** (flagged `stat-not-supplied-by-equipment`). Confidence is `high` for
+a common hull with an applied stat block and slots, `medium` for partial
+evidence, `low` for an unmapped hull (with `unsupported-hull-demand`), and
+`unknown` when nothing can be said.
+
+**Boundaries.** It reads **only** Applied Ship State — never the legacy
+`baseStats` / `skillIds` / `equipmentSlots`. It does **not** score equipment,
+model weapon DPS or aircraft performance, extract gear skills, or allocate
+equipment to ships.
+
 ## Upstream but NOT normalized (9 facts)
 
 Everything below already exists in a local file. None of it needs a new source.
