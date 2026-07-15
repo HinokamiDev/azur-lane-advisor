@@ -617,102 +617,102 @@ const FACTS: readonly FactSpec[] = [
     present: (e) => e.stats.length > 0,
   },
 
-  /* -- weapon performance (MrLar `weapon` object; raw table is a STUB) ---- */
+  /* -- weapon performance (NORMALIZED from MrLar `weapon`; raw table is a STUB) */
   {
     category: "weapon performance",
     fact: "weapon damage (per enhancement)",
-    status: "upstream-only",
-    normalizedField: null,
+    status: "normalized",
+    normalizedField: "weaponPerformance.damage",
     source: "MrLar weapon.damage[]",
     shape: "structured",
-    optimizerSafe: false,
+    optimizerSafe: true,
     priority: "high",
-    note: "per-enhance array, aligned to maxLevel+1 (verified). THE core scoring input, dropped in favour of the `hasWeapon` boolean",
-    present: (e, c) => arr(weaponOf(c, e)?.["damage"]),
+    note: "per-enhance series, aligned to maxLevel+1. SOURCE FACT, never combined into DPS",
+    present: (e) => (e.weaponPerformance?.damage?.length ?? 0) > 0,
   },
   {
     category: "weapon performance",
     fact: "reload / rate of fire (per enhancement)",
-    status: "upstream-only",
-    normalizedField: null,
-    source: "MrLar weapon.reload[] (+ delay)",
+    status: "normalized",
+    normalizedField: "weaponPerformance.reload",
+    source: "MrLar weapon.reload[]",
     shape: "structured",
-    optimizerSafe: false,
+    optimizerSafe: true,
     priority: "high",
-    note: "per-enhance array. DPS is meaningless without it",
-    present: (e, c) => arr(weaponOf(c, e)?.["reload"]),
+    note: "per-enhance series; higher is SLOWER. Never inverted into a rate here",
+    present: (e) => (e.weaponPerformance?.reload?.length ?? 0) > 0,
   },
   {
     category: "weapon performance",
     fact: "damage coefficient",
-    status: "upstream-only",
-    normalizedField: null,
+    status: "normalized",
+    normalizedField: "weaponPerformance.coefficient",
     source: "MrLar weapon.coefficient[]",
     shape: "structured",
-    optimizerSafe: false,
+    optimizerSafe: true,
     priority: "high",
-    note: "the multiplier that converts raw damage to effective damage",
-    present: (e, c) => arr(weaponOf(c, e)?.["coefficient"]),
+    note: "per-enhance multiplier series, preserved separately from damage",
+    present: (e) => (e.weaponPerformance?.coefficient?.length ?? 0) > 0,
   },
   {
     category: "weapon performance",
     fact: "armor modifier (light / medium / heavy)",
-    status: "upstream-only",
-    normalizedField: null,
+    status: "normalized",
+    normalizedField: "weaponPerformance.armorModifiers",
     source: "MrLar weapon.armor_mod[3]",
     shape: "structured",
-    optimizerSafe: false,
+    optimizerSafe: true,
     priority: "high",
-    note: "3-way modifier — why a given gun is good vs one armor class and poor vs another. Central to fit",
-    present: (e, c) => arr(weaponOf(c, e)?.["armor_mod"]),
+    note: "3-way modifier, labelled in MrLar/AL source order [light,medium,heavy]",
+    present: (e) => e.weaponPerformance?.armorModifiers != null,
   },
   {
     category: "weapon performance",
     fact: "barrel / round / volley count",
-    status: "upstream-only",
-    normalizedField: null,
+    status: "normalized",
+    normalizedField: "weaponPerformance.count / volley / ammo",
     source: "MrLar weapon.count, weapon.ammo, weapon.volley_info",
     shape: "structured",
-    optimizerSafe: false,
+    optimizerSafe: true,
     priority: "high",
-    note: "shots per salvo; multiplies damage",
-    present: (e, c) => num(weaponOf(c, e)?.["count"]),
+    note: "count is a scalar; volley is a [a,b] pair; both preserved verbatim",
+    present: (e) => e.weaponPerformance?.count != null,
   },
   {
     category: "weapon performance",
-    fact: "range / velocity / spread",
-    status: "upstream-only",
-    normalizedField: null,
-    source: "MrLar weapon.range, shell_range, velocity, spread, angle",
-    shape: "mixed",
-    optimizerSafe: false,
+    fact: "range (min / max)",
+    status: "normalized",
+    normalizedField: "weaponPerformance.range",
+    source: "MrLar weapon.range",
+    shape: "structured",
+    optimizerSafe: true,
     priority: "medium",
-    note: "`spread_angle` is a prose string; range/velocity/angle are numeric",
-    present: (e, c) => arr(weaponOf(c, e)?.["range"]),
+    note: "a [min,max] pair. velocity / spread / spread_angle (prose) are NOT normalized",
+    present: (e) => e.weaponPerformance?.range != null,
   },
   {
     category: "weapon performance",
     fact: "ammo / bullet type",
-    status: "upstream-only",
-    normalizedField: null,
-    source: "MrLar weapon.ammo, bullet_type, bullet_id, pierce",
+    status: "normalized",
+    normalizedField: "weaponPerformance.ammo / bulletType",
+    source: "MrLar weapon.ammo, bullet_type",
     shape: "structured",
-    optimizerSafe: false,
+    optimizerSafe: true,
     priority: "medium",
-    note: "AP/HE/etc. distinction; pairs with armor_mod",
-    present: (e, c) => num(weaponOf(c, e)?.["bullet_type"]),
+    note: "raw numeric ids, kept UNLABELLED — the source does not name them",
+    present: (e) => e.weaponPerformance?.bulletType != null,
   },
   {
     category: "weapon performance",
-    fact: "barrage pattern (special attack)",
-    status: "upstream-only",
-    normalizedField: null,
+    fact: "barrage reference (special attack)",
+    status: "normalized",
+    normalizedField: "weaponPerformance.barrageIds / rawRefs",
     source: "MrLar weapon.barrage_id → barrages.json",
     shape: "structured",
-    optimizerSafe: false,
+    optimizerSafe: true,
     priority: "medium",
-    note: "id resolves into structured barrage parts (barrages.json, 1137 entries)",
-    present: (e, c) => num(weaponOf(c, e)?.["barrage_id"]),
+    note: "REFERENCE only. Barrages (barrages.json, 1137) are NOT resolved into math yet",
+    present: (e) => (e.weaponPerformance?.barrageIds.length ?? 0) > 0,
   },
   {
     category: "weapon performance",
@@ -1064,6 +1064,12 @@ export interface WeaponCoverage {
   readonly mrlarWithWeapon: number;
   /** Normalized items whose `hasWeapon` is true. */
   readonly normalizedHasWeapon: number;
+  /** Normalized items carrying a `weaponPerformance` block (non-aircraft weapons). */
+  readonly normalizedWithPerformance: number;
+  /** Of those, how many carry each normalized field. */
+  readonly normalizedFieldCoverage: Readonly<Record<string, number>>;
+  /** Normalized records whose `weaponPerformance.warnings` is non-empty. */
+  readonly normalizedWithWarnings: number;
   /** Per weapon field: how many weapon-bearing items carry it. */
   readonly fieldPresence: Readonly<Record<string, number>>;
   /** weapon.damage arrays whose length === maxLevel+1 (enhancement-aligned). */
@@ -1214,9 +1220,27 @@ function buildWeaponCoverage(equipment: readonly Equipment[], c: Corpus): Weapon
     }
   }
 
+  const withPerf = equipment.filter((e) => e.weaponPerformance !== undefined);
+  const perfHas = (pick: (wp: NonNullable<Equipment["weaponPerformance"]>) => boolean): number =>
+    withPerf.filter((e) => pick(e.weaponPerformance!)).length;
+
   return {
     mrlarWithWeapon,
     normalizedHasWeapon: equipment.filter((e) => e.hasWeapon).length,
+    normalizedWithPerformance: withPerf.length,
+    normalizedFieldCoverage: {
+      damage: perfHas((w) => (w.damage?.length ?? 0) > 0),
+      reload: perfHas((w) => (w.reload?.length ?? 0) > 0),
+      coefficient: perfHas((w) => (w.coefficient?.length ?? 0) > 0),
+      count: perfHas((w) => w.count !== null),
+      range: perfHas((w) => w.range !== null),
+      armorModifiers: perfHas((w) => w.armorModifiers !== null),
+      ammo: perfHas((w) => w.ammo !== null),
+      bulletType: perfHas((w) => w.bulletType !== null),
+      barrageIds: perfHas((w) => w.barrageIds.length > 0),
+      aligned: perfHas((w) => w.aligned),
+    },
+    normalizedWithWarnings: perfHas((w) => w.warnings.length > 0),
     fieldPresence: Object.fromEntries(
       WEAPON_FIELDS.map((f) => [f, fieldPresence[f] ?? 0]),
     ),
@@ -1520,20 +1544,24 @@ export function formatEquipmentAudit(audit: EquipmentAudit): string {
   line();
 
   const w = audit.weapon;
-  line("WEAPON PERFORMANCE — UPSTREAM-ONLY (the biggest gap)");
+  line("WEAPON PERFORMANCE — NORMALIZED (source facts, NOT DPS)");
   line(`  MrLar rows with a weapon object ${w.mrlarWithWeapon} / ${audit.totalEquipment}`);
-  line(`  normalized hasWeapon boolean    ${w.normalizedHasWeapon}  <- ALL that survives normalization`);
-  line("  MrLar weapon field presence (over weapon-bearing items):");
-  for (const [f, n] of Object.entries(w.fieldPresence)) {
-    line(`    ${f.padEnd(14)} ${String(n).padStart(4)}`);
+  line(`  normalized hasWeapon boolean    ${w.normalizedHasWeapon}`);
+  line(`  normalized weaponPerformance    ${w.normalizedWithPerformance}  (non-aircraft weapons)`);
+  line("  normalized field coverage (over items with weaponPerformance):");
+  for (const [f, n] of Object.entries(w.normalizedFieldCoverage)) {
+    line(`    ${f.padEnd(16)} ${String(n).padStart(4)}`);
   }
+  line(`  records with a data warning     ${w.normalizedWithWarnings}`);
   line(`  weapon.damage arrays aligned to maxLevel+1: ${w.damageAlignedToEnhancement} / ${w.damageArraysTotal}`);
-  line("    -> weapon damage/reload scale on the SAME enhancement axis as stats,");
-  line("       so they are structured and deterministic — just not normalized.");
+  line("    -> damage/reload/coefficient are per-enhancement series; range is a");
+  line("       [min,max] pair, armor_mod is labelled [light,medium,heavy], and");
+  line("       barrage_id is kept as a REFERENCE. Nothing is combined into DPS.");
   line(`  raw game weapon_property table  ${w.rawWeaponTableStub ? "EMPTY STUB" : "present"}`);
-  line("    The raw ShareCfg weapon table is a 2-byte stub, but MrLar `weapon`");
-  line("    already carries the RESOLVED firing values, so weapon performance is");
-  line("    available locally today. It is dropped, not absent.");
+  line("    The raw ShareCfg weapon table is a 2-byte stub; MrLar `weapon` carries");
+  line("    the resolved firing values, which is what is normalized above.");
+  line("  STILL NOT NORMALIZED: aircraft payload/performance, equipment skills,");
+  line("  and weapon `buffs` / `spread_angle` (prose). Barrages are references only.");
   line();
 
   const ac = audit.aircraft;
@@ -1646,25 +1674,22 @@ export function formatEquipmentAudit(audit: EquipmentAudit): string {
 
   line("Recommended next slices — SMALL, and in this order (NOT implemented here)");
   line();
-  line("  1. Normalize the equipment stat-contribution model.");
-  line("     stats[].values is already structured; expose a getEquipmentStat(item,");
-  line("     enhancement) accessor and per-stat totals. This alone makes AUXILIARY");
-  line("     gear and stat-line contributions scorable, with zero new upstream data.");
+  line("  DONE: equipment stat-contribution model (src/equipment/equipment-stats.ts),");
+  line("        Equipment Fit Engine v0 (stat-fit + compatibility), and NON-AIRCRAFT");
+  line("        weapon performance (equipment.weaponPerformance — source facts, no DPS).");
   line();
-  line("  2. Normalize the MrLar `weapon` + `armaments` performance object.");
-  line("     damage/reload/coefficient/armor_mod/count are structured and");
-  line("     enhancement-aligned. Keep armor_mod as a 3-way [light,med,heavy] array,");
-  line("     keep spread_angle as prose, and resolve barrage_id into barrages.json.");
-  line("     This unlocks weapon DPS-vs-armor fit — the core of the engine.");
+  line("  1. Equipment Fit Engine v1 that CONSUMES weaponPerformance.");
+  line("     The fit engine is still stat-fit only; wire in damage/reload/armor");
+  line("     modifiers via getEquipmentWeaponPerformanceAtLevel() — WITHOUT inventing");
+  line("     a DPS formula.");
   line();
-  line("  3. Equipment Fit Engine v0 on stat contribution + compatibility only.");
-  line("     Build on the NORMALIZED layer (stats + equippableMain/Sub + slot types)");
-  line("     before weapon math lands, so the compatibility and allocation");
-  line("     scaffolding is proven against safe data first.");
+  line("  2. Normalize AIRCRAFT payload/performance (weapon plane bodies +");
+  line("     armaments[]) if weapon coverage shows aircraft is the next blocker.");
   line();
-  line("  Deliberately NOT next: reverse-engineering DPS formulas. The inputs exist");
-  line("  (MrLar weapon), but the exact damage expression (slot efficiency, ship FP");
-  line("  scaling, uptime) is a game rule that must be SOURCED, not curve-fitted.");
+  line("  Deliberately NOT next: reverse-engineering DPS formulas. The inputs now");
+  line("  exist (weaponPerformance), but the exact damage expression (slot efficiency,");
+  line("  ship FP scaling, uptime) is a game rule that must be SOURCED, not");
+  line("  curve-fitted.");
   line();
 
   return out.join("\n");

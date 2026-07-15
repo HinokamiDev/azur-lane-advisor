@@ -25,13 +25,15 @@
 - **Compatibility is fully normalized.** Item `type`, `equippableMain` /
   `equippableSub` hull allow-lists, and the `hullRestriction` exclusion list are
   all present and already drive `src/account/compatibility.ts`.
-- **The single biggest gap is weapon performance.** MrLar carries a rich,
-  structured `weapon` object on **714 items** (and an `armaments[]` payload array
-  on **180 aircraft**) — `damage`, `reload`, `coefficient`, `armor_mod`, `count`,
-  `range`, `barrage_id`, `ammo`, and more. Normalization keeps **only the
-  `hasWeapon` / `hasAircraft` booleans**. `weapon.damage` scales on the same
-  enhancement axis as stats (534/534 arrays aligned to `maxLevel+1`), so it is
-  structured and deterministic — it is *dropped*, not absent.
+- **Weapon performance is now NORMALIZED** (`equipment.weaponPerformance`, on
+  **534 non-aircraft weapons**): `damage`, `reload`, `coefficient` as per-
+  enhancement series (534/534 aligned to `maxLevel+1`), `armor_mod` labelled
+  `{light,medium,heavy}`, `count`/`ammo`/`bulletType`/`range` scalars/pairs, and
+  `barrage_id` kept as a **reference**. These are **source facts, not DPS** —
+  nothing is combined into a damage-per-second number, barrages are not resolved,
+  and `spread_angle`/`buffs` (prose) stay unnormalized. **Aircraft** `weapon`
+  bodies and `armaments[]` payloads (180 items) remain **not** normalized, and
+  **equipment skills** are still not modeled.
 - **The raw game weapon tables are not the source.** `weapon_property.json`,
   `aircraft_template.json`, `barrage_template.json`, and
   `spweapon_data_statistics.json` are all **2-byte empty stubs** in this checkout.
@@ -87,6 +89,12 @@ Structured and safe to build on today:
   a fixed +10/+13) and `stats[].values` (one flat value per enhance step). Stat
   codes seen: `fp, avi, aa, hp, trp, hit, eva, asw, spd, rld, luck, oxygen`.
 - **Skills** — `skillIds` (193 items; ids into `skills.json`).
+- **Weapon performance** — `weaponPerformance` on **534 non-aircraft weapons**:
+  `damage`/`reload`/`coefficient` per-enhancement series, `armorModifiers`
+  `{light,medium,heavy}`, `count`/`ammo`/`bulletType`/`range`, `barrageIds`
+  (references). **Source facts, not DPS.** Read at a level with
+  `getEquipmentWeaponPerformanceAtLevel(equipment, level)` in
+  `src/equipment/weapon-performance.ts` (null-safe, never NaN).
 - **Assets** — `iconRef` + the asset-catalog icon URL (references only).
 
 `speciality` is normalized but **prose** (`Lock` / `Volley` / `Torpedo` / `N/A`)
@@ -96,12 +104,11 @@ Structured and safe to build on today:
 
 All present in a **local** source, dropped or never mapped during normalization:
 
-**Weapon performance — MrLar `weapon` object (714 items).** `damage[]`,
-`reload[]`, `coefficient[]` (all per-enhancement, aligned to `maxLevel+1`),
-`armor_mod[3]` (light/medium/heavy), `count`, `ammo`, `volley_info`, `range`,
-`shell_range`, `velocity`, `spread` / `angle`, `bullet_type` / `bullet_id` /
-`pierce`, `barrage_id` (→ `barrages.json`), and `buffs[]` (prose on-hit effects).
-`spread_angle` is a **prose** string. Only `hasWeapon` survives.
+**Weapon performance PROSE / secondary fields.** The core weapon facts are now
+normalized (above). What is **still** unnormalized from MrLar `weapon`: the prose
+`spread_angle`, the `buffs[]` on-hit effect strings, and secondary numerics
+(`velocity`, `spread`, `angle`, `shell_range`, `bullet_id`, `pierce`, `delay`).
+Barrages are kept only as references — `barrages.json` (1137) is not resolved.
 
 **Aircraft — MrLar `weapon` + `armaments[]` (180 planes).** `hp[]` / `hp_growth[]`,
 `speed`, `dodge` / `dodge_limit`, `crash_dmg`, the interceptor block
@@ -178,13 +185,15 @@ allocation engine will layer *ranking* on top of this existing *legality* check.
 
 **High** — needed to say "this item is good on this ship":
 stat values by enhancement *(normalized)*, weapon `damage` / `reload` /
-`coefficient` / `armor_mod` / `count` *(upstream-only)*, plane `hp` and
-`armaments` payload *(upstream-only)*.
+`coefficient` / `armorModifiers` / `count` *(now normalized —
+`weaponPerformance`, source facts not DPS)*, plane `hp` and `armaments` payload
+*(still upstream-only)*.
 
 **Medium** — useful refinements:
-weapon `range` / `velocity` / `spread`, `ammo` / `bullet_type`, `barrage`
-pattern, plane speed/dodge, equipment skill meaning, enhancement cost, gear-lab
-path, drop locations, `servers`, unique-to-ship restriction *(missing)*.
+weapon `range` / `ammo` / `bulletType` / `barrageIds` *(now normalized as facts /
+references)*; `velocity` / `spread` / `spread_angle` *(still upstream prose)*;
+plane speed/dodge, equipment skill meaning, enhancement cost, gear-lab path, drop
+locations, `servers`, unique-to-ship restriction *(missing)*.
 
 **Low** — display-only or low-trust:
 `speciality` label, prose descriptions, `buffs` text, interceptor stats,
@@ -192,22 +201,24 @@ path, drop locations, `servers`, unique-to-ship restriction *(missing)*.
 
 ## Recommended next implementation slices (not implemented here)
 
-1. **Normalize the equipment stat-contribution model.** `stats[].values` is
-   already structured; add a `getEquipmentStat(item, enhancement)` accessor and
-   per-stat totals. Makes auxiliary gear and stat-line contributions scorable
-   with zero new upstream data.
-2. **Normalize the MrLar `weapon` + `armaments` performance object.**
-   `damage` / `reload` / `coefficient` / `armor_mod` / `count` are structured and
-   enhancement-aligned. Keep `armor_mod` as a 3-way `[light, medium, heavy]`
-   array, keep `spread_angle` as prose, and resolve `barrage_id` into
-   `barrages.json`. Unlocks weapon DPS-vs-armor fit.
-3. **Equipment Fit Engine v0 on stat contribution + compatibility only.** Build on
-   the normalized layer (stats + `equippableMain/Sub` + slot types) before weapon
-   math lands, so the compatibility and allocation scaffolding is proven against
-   safe data first.
+1. ~~**Normalize the equipment stat-contribution model.**~~ **Done** —
+   `src/equipment/equipment-stats.ts`.
+2. ~~**Normalize the MrLar `weapon` performance object.**~~ **Done** —
+   `weaponPerformance` on 534 non-aircraft weapons (`damage`/`reload`/
+   `coefficient` per-enhancement series, `armorModifiers` `{light,medium,heavy}`,
+   `count`/`ammo`/`bulletType`/`range`, `barrageIds` as references). Source facts,
+   **not DPS**. The `armaments` payload was intentionally left to aircraft
+   normalization (see below), and `barrage_id` is a **reference** — barrages are
+   not resolved.
+3. **Equipment Fit Engine v1 that consumes `weaponPerformance`.** The Fit Engine
+   is still **stat-fit only**; it does not read the new weapon facts yet. A v1
+   would use `getEquipmentWeaponPerformanceAtLevel()` to reason about
+   damage/reload/armor-modifier fit — without inventing a DPS formula.
+4. **Normalize aircraft payload/performance** (`weapon` plane bodies +
+   `armaments[]`) if weapon coverage shows aircraft is the next blocker.
 
-**Deliberately not next:** reverse-engineering DPS formulas. The inputs exist
-(MrLar `weapon`), but the exact damage expression (slot efficiency, ship FP
+**Deliberately not next:** reverse-engineering DPS formulas. The inputs now exist
+(`weaponPerformance`), but the exact damage expression (slot efficiency, ship FP
 scaling, uptime) is a game rule that must be **sourced**, not curve-fitted — a
 plausible-but-wrong formula yields confident, precise, wrong numbers.
 

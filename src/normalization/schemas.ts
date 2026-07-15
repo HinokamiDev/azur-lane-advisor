@@ -585,6 +585,82 @@ export const EquipmentStat = z.object({
   values: z.array(z.number()),
 });
 
+/**
+ * A per-enhancement number series: one value per enhancement step from +0.
+ *
+ * When the source field is enhancement-aligned its length is `maxLevel + 1`
+ * (measured true for damage/reload/coefficient on all 534 gun weapons). A series
+ * whose length does not match is still preserved verbatim, with a warning on the
+ * record — never padded or truncated to fit.
+ */
+export const EnhancementNumberSeries = z.array(z.number());
+export type EnhancementNumberSeries = z.infer<typeof EnhancementNumberSeries>;
+
+/**
+ * Three armor-class damage modifiers, in MrLar's fixed `armor_mod` order.
+ *
+ * The source stores a bare `[a, b, c]` triple. The order is MrLar / AzurLaneTools
+ * convention `[light, medium, heavy]` — the same order documented in the
+ * equipment data inventory. It is a NAMED MAPPING OF A SOURCE ORDER, not an
+ * inferred mechanic: the numbers are copied verbatim, only labelled.
+ */
+export const ArmorModifiers = z.object({
+  light: z.number(),
+  medium: z.number(),
+  heavy: z.number(),
+});
+export type ArmorModifiers = z.infer<typeof ArmorModifiers>;
+
+/**
+ * Structured weapon COMBAT FACTS from the MrLar `weapon` object, for non-aircraft
+ * weapons (guns, torpedoes, missiles, AA guns, depth charges).
+ *
+ * These are SOURCE FACTS, not a damage model. Nothing here is combined into DPS:
+ * `damage`, `reload` and `coefficient` are kept as separate per-enhancement
+ * series exactly as the source states them, `armor_mod` is labelled but not
+ * applied, and `barrage_id` is kept only as a REFERENCE — barrages are not
+ * resolved into performance. Aircraft `weapon` objects (plane body stats) and
+ * `armaments[]` payloads are deliberately NOT normalized here.
+ */
+export const EquipmentWeaponPerformance = z.object({
+  source: z.literal("mrlar-azur-lane-data:equipments[].weapon"),
+  /** MrLar `weapon_type` id. Kept as a code; not mapped to a label here. */
+  weaponType: z.number().int().nullable(),
+  /** MrLar `weapon.stat` — the ship stat that scales this weapon (fp/trp/aa/asw). */
+  scalingStat: z.string().nullable(),
+  /** Per-enhancement damage series (aligned to maxLevel+1 when `aligned`). */
+  damage: EnhancementNumberSeries.nullable(),
+  /** Per-enhancement reload series. Higher is SLOWER; never inverted into a rate. */
+  reload: EnhancementNumberSeries.nullable(),
+  /** Per-enhancement damage coefficient/multiplier series. */
+  coefficient: EnhancementNumberSeries.nullable(),
+  /** Scalar rounds/barrels per salvo (`weapon.count`). */
+  count: z.number().nullable(),
+  /** Raw numeric `weapon.ammo`. NOT labelled — the source encodes it as a number. */
+  ammo: z.number().nullable(),
+  /** Raw numeric `weapon.bullet_type`. NOT labelled. */
+  bulletType: z.number().int().nullable(),
+  /** `weapon.range` as a `[min, max]` pair (not a per-enhancement series). */
+  range: z.tuple([z.number(), z.number()]).nullable(),
+  /** Labelled `armor_mod` triple. Order documented on {@link ArmorModifiers}. */
+  armorModifiers: ArmorModifiers.nullable(),
+  /** `weapon.volley_info` as a `[a, b]` pair, preserved verbatim. */
+  volley: z.tuple([z.number(), z.number()]).nullable(),
+  /** Barrage REFERENCES only (`String(barrage_id)`). Never resolved to math. */
+  barrageIds: z.array(z.string()),
+  /** Raw upstream ids, kept as strings so a later phase can resolve them. */
+  rawRefs: z.object({
+    barrageId: z.string().optional(),
+    bulletId: z.string().optional(),
+    weaponId: z.string().optional(),
+  }),
+  /** True when damage/reload/coefficient all have length `maxLevel + 1`. */
+  aligned: z.boolean(),
+  /** Per-record data problems (malformed/length-mismatched fields). */
+  warnings: z.array(z.string()),
+});
+export type EquipmentWeaponPerformance = z.infer<typeof EquipmentWeaponPerformance>;
+
 export const Equipment = z.object({
   id: z.string().min(1),
   sourceIds: SourceIdentifiers,
@@ -603,6 +679,12 @@ export const Equipment = z.object({
   skillIds: z.array(z.number().int()),
   hasWeapon: z.boolean(),
   hasAircraft: z.boolean(),
+  /**
+   * Structured weapon combat facts, for NON-AIRCRAFT weapons only. Absent
+   * (optional) on non-weapon gear and on aircraft — old records without the key
+   * stay valid, which is why this is optional rather than nullable-required.
+   */
+  weaponPerformance: EquipmentWeaponPerformance.optional(),
   labels: z.array(z.string()),
   speciality: z.string(),
   tech: z.number().int(),

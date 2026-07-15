@@ -7,6 +7,17 @@
 > by `npm run equipment:fit-audit` (`src/equipment-fit/alignment-audit.ts`);
 > community reasoning is summarized by hand below.
 
+> **Update — the data gap this audit found is now closed (recommended slice A
+> done).** Weapon combat facts are normalized as `equipment.weaponPerformance`
+> for **534 non-aircraft weapons** — `damage` / `reload` / `coefficient`
+> per-enhancement series, `armorModifiers` `{light,medium,heavy}`, `count` /
+> `ammo` / `bulletType` / `range`, and `barrageIds` (references). These are
+> **source facts, not DPS**. **The Fit Engine v0 below is unchanged and still
+> does not read them**, so every `not-evaluable` / stat-sliver verdict in this
+> report still describes the *current* engine. Consuming these facts is the job
+> of a future Fit Engine v1; this audit's numbers are deliberately not re-scored.
+> Aircraft payload/performance and equipment skills remain **not** normalized.
+
 ## Executive summary
 
 - The engine's **compatibility gate is a genuine strength**: it independently
@@ -135,13 +146,18 @@ Tally: **aligned 4** (11280, 1060, 96000, 1000) · **partially-aligned 3** (3416
 ## Recommended next implementation slice
 
 **A — Normalize weapon performance fields from the MrLar `weapon` object.**
+✅ **Done** — `equipment.weaponPerformance` now carries `damage`/`reload`/
+`coefficient`/`armorModifiers`/`count`/`ammo`/`bulletType`/`range`/`barrageIds`
+for 534 non-aircraft weapons, as source facts (no DPS). It was the single change
+that unblocked the most fixtures, from local, structured, enhancement-aligned
+data, and it delivers the armor-modifier signal (gap #2) in the same object.
 
-It is the single change that unblocks the most fixtures, the source data is
-already local, structured, and enhancement-aligned, and it delivers the
-armor-modifier signal (gap #2) inside the same object. B (aircraft) and C
-(skills) each help fewer fixtures; D (content profile) is premature without
-combat numbers; E (proceed to owned-inventory ranking) would ship a ranker that
-is provably blind to most guns. Do **not** implement it in this task.
+**Next after this:** an Equipment Fit Engine **v1** that *consumes*
+`weaponPerformance` via `getEquipmentWeaponPerformanceAtLevel()` — the fixtures
+that are `not-evaluable` above become evaluable only once the engine reads these
+facts (it still does not). B (aircraft) and C (skills) remain open and help fewer
+fixtures; D (content profile) is premature; E (owned-inventory ranking) would
+still ship a ranker blind to weapon combat until v1 lands.
 
 ## Limitations
 

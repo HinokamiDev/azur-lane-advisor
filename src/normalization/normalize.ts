@@ -16,6 +16,7 @@ import {
 import type { LoadedSources, MrLarShip, RawEnShipDataByType } from "./loaders.ts";
 import { buildSkillParameters } from "./skill-parameters.ts";
 import { extractStatBuffs } from "./skill-effects.ts";
+import { buildWeaponPerformance } from "./equipment-weapon.ts";
 import type {
   Augment,
   Equipment,
@@ -1301,6 +1302,16 @@ export function normalizeEquipment(
           }))
       : [];
 
+    // Structured weapon combat facts, for non-aircraft weapons only. Source
+    // facts, no formulas — see equipment-weapon.ts.
+    const weaponPerformance = buildWeaponPerformance(eq.weapon, eq.max) ?? undefined;
+    if (weaponPerformance !== undefined) {
+      add(
+        "weaponPerformance",
+        prov("mrlar-azur-lane-data", MRLAR_EQUIP_PATH, canonicalId, mrlar.commit),
+      );
+    }
+
     const record: Equipment = {
       id: canonicalId,
       sourceIds,
@@ -1317,6 +1328,7 @@ export function normalizeEquipment(
       skillIds: Array.isArray(eq.skills) ? eq.skills : [],
       hasWeapon: isRecord(eq.weapon),
       hasAircraft: isRecord(eq.weapon) && (eq.weapon as Record<string, unknown>).aircraft === true,
+      weaponPerformance,
       labels: flattenLabels(eq.labels),
       speciality: eq.speciality ?? "",
       tech: eq.tech,

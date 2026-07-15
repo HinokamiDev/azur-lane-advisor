@@ -138,7 +138,7 @@ describe("enhancement coverage", () => {
 });
 
 /* ---------------------------------------------------------------------------
- * Upstream-only weapon detection is measured correctly.
+ * Weapon performance coverage is measured correctly (now NORMALIZED).
  * ------------------------------------------------------------------------- */
 
 describe("weapon coverage", () => {
@@ -154,13 +154,24 @@ describe("weapon coverage", () => {
     expect(audit.weapon.damageAlignedToEnhancement).toBe(audit.weapon.damageArraysTotal);
   });
 
-  it("confirms weapon performance is upstream-only, never normalized", () => {
+  it("reports normalized weaponPerformance coverage from the master records", () => {
+    const withPerf = equipment.filter((e) => e.weaponPerformance !== undefined).length;
+    expect(audit.weapon.normalizedWithPerformance).toBe(withPerf);
+    expect(withPerf).toBeGreaterThan(0);
+    // The gun-like weapons (aircraft excluded) all carry damage.
+    expect(audit.weapon.normalizedFieldCoverage.damage).toBe(withPerf);
+  });
+
+  it("now classifies the structured weapon-performance facts as normalized", () => {
     const weaponFacts = audit.facts.filter((f) => f.category === "weapon performance");
-    // Every weapon-performance fact that has any coverage is upstream-only or
-    // missing — none is claimed normalized.
-    for (const f of weaponFacts) {
-      expect(f.status).not.toBe("normalized");
-    }
+    // The structured facts (damage/reload/coefficient/armor/count/range/ammo/
+    // barrage) are normalized; only the prose `buffs` and the raw-table stub are
+    // not. So at least one is normalized, and coverage matches the master data.
+    const normalized = weaponFacts.filter((f) => f.status === "normalized");
+    expect(normalized.length).toBeGreaterThanOrEqual(6);
+    const damage = weaponFacts.find((f) => f.fact.startsWith("weapon damage"));
+    expect(damage?.status).toBe("normalized");
+    expect(damage?.coverage).toBe(audit.weapon.normalizedWithPerformance);
   });
 
   it("measures aircraft payload coverage from the armaments array", () => {
