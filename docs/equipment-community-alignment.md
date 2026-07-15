@@ -17,7 +17,11 @@
 > does not read either block**, so every `not-evaluable` / stat-sliver verdict in
 > this report still describes the *current* engine. Consuming these facts is the
 > job of a future Fit Engine v1; this audit's numbers are deliberately not
-> re-scored. **Equipment skills** remain **not** normalized.
+> re-scored. **Equipment skills** are normalized (`skillIds`) and now **resolved**
+> by a summary helper (`getEquipmentEffectSummary`), which surfaces the skill,
+> its prose description, parameters, and any accepted effects — but every
+> equipment skill is **prose-only** (no accepted effect, not in the coverage
+> ledger), so gear effects like Air Radar's AA aura are **surfaced, not scored**.
 
 ## Executive summary
 

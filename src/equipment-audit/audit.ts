@@ -1,9 +1,14 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
-import { Augment, Equipment } from "../normalization/schemas.ts";
+import { Augment, Equipment, Ship, Skill } from "../normalization/schemas.ts";
 import { EQUIPMENT_TYPES } from "../normalization/catalogs.ts";
 import { MASTER_DIR_REL } from "../normalization/sync.ts";
+import {
+  buildEffectCoverageIndex,
+  getEquipmentEffectSummaryIndexed,
+  type SkillCoverageEntry,
+} from "../equipment/equipment-effects.ts";
 
 /**
  * A factual inventory of what this repository knows about EQUIPMENT.
@@ -1120,6 +1125,37 @@ export interface AcquisitionCoverage {
 }
 
 /**
+ * Equipment skill / special-effect coverage — how far the skill RESOLVER gets.
+ *
+ * Measured by running `getEquipmentEffectSummary` over the corpus, so it reports
+ * what a consumer would actually see: every equipment skill resolves, but none
+ * carries an accepted effect and none is in the ship-derived coverage ledger, so
+ * they are prose-only today.
+ */
+export interface SkillEffectCoverage {
+  readonly withSkillIds: number;
+  readonly totalSkillRefs: number;
+  readonly distinctSkillIds: number;
+  readonly resolvedRefs: number;
+  readonly unresolvedRefs: number;
+  readonly withMultipleSkillIds: number;
+  /** Distinct equipment skill ids also used by a ship (shared skills). */
+  readonly sharedWithShips: number;
+  readonly equipmentOnlySkillIds: number;
+  readonly withAcceptedEffects: number;
+  readonly withDeferredKnown: number;
+  readonly withUnclassified: number;
+  /** Items whose skills resolve but are prose-only / not modelled. */
+  readonly proseOnly: number;
+  /** confidence -> item count, over items that HAVE skills. */
+  readonly confidenceDistribution: Readonly<Record<string, number>>;
+  /** Augment skill-upgrade refs — a SEPARATE model, reported out of scope. */
+  readonly augmentSkillRefs: number;
+  readonly augmentSkillRefsResolved: number;
+  readonly coverageLedgerAvailable: boolean;
+}
+
+/**
  * The personal inventory model, summarized from the schema (NOT from account
  * data — no `.local/` file is read).
  */
@@ -1149,6 +1185,7 @@ export interface EquipmentAudit {
   readonly aircraft: AircraftCoverage;
   readonly compatibility: CompatibilityCoverage;
   readonly acquisition: AcquisitionCoverage;
+  readonly skillEffects: SkillEffectCoverage;
   readonly inventoryModel: InventoryModel;
   readonly dossiers: readonly Dossier[];
   readonly augmentDossier: AugmentDossier | null;
@@ -1369,6 +1406,75 @@ function buildAcquisitionCoverage(equipment: readonly Equipment[], c: Corpus): A
   };
 }
 
+function buildSkillEffectCoverage(
+  equipment: readonly Equipment[],
+  skills: readonly Skill[],
+  ledger: readonly SkillCoverageEntry[] | null,
+  augments: readonly Augment[],
+  ships: readonly Ship[],
+): SkillEffectCoverage {
+  const skillIndex = new Map(skills.map((s) => [s.id, s]));
+  const coverageIndex = buildEffectCoverageIndex(ledger);
+  const shipSkillIds = new Set(ships.flatMap((s) => s.skillIds.map(String)));
+
+  const withSkills = equipment.filter((e) => e.skillIds.length > 0);
+  const distinct = new Set(equipment.flatMap((e) => e.skillIds.map(String)));
+  const confidenceDistribution: Record<string, number> = {};
+  let totalRefs = 0;
+  let resolvedRefs = 0;
+  let unresolvedRefs = 0;
+  let withAccepted = 0;
+  let withDeferred = 0;
+  let withUnclassified = 0;
+  let proseOnly = 0;
+
+  for (const e of equipment) {
+    for (const id of e.skillIds.map(String)) {
+      totalRefs += 1;
+      if (skillIndex.has(id)) resolvedRefs += 1;
+      else unresolvedRefs += 1;
+    }
+    if (e.skillIds.length === 0) continue;
+    const summary = getEquipmentEffectSummaryIndexed(e, skillIndex, coverageIndex, ledger !== null);
+    bump(confidenceDistribution, summary.coverageConfidence);
+    if (summary.acceptedEffects.length > 0) withAccepted += 1;
+    if (summary.deferredKnownCount > 0) withDeferred += 1;
+    if (summary.unclassifiedCount > 0) withUnclassified += 1;
+    if (
+      summary.acceptedEffects.length === 0 &&
+      summary.unresolvedSkillIds.length === 0 &&
+      summary.deferredKnownCount === 0 &&
+      summary.unclassifiedCount === 0
+    ) {
+      proseOnly += 1;
+    }
+  }
+
+  const augmentRefs = augments.flatMap((a) =>
+    a.skillUpgrades.flatMap((u) => [u.replace, u.with]).filter((x): x is number => x !== null),
+  );
+  const augmentRefStrings = augmentRefs.map(String);
+
+  return {
+    withSkillIds: withSkills.length,
+    totalSkillRefs: totalRefs,
+    distinctSkillIds: distinct.size,
+    resolvedRefs,
+    unresolvedRefs,
+    withMultipleSkillIds: withSkills.filter((e) => e.skillIds.length > 1).length,
+    sharedWithShips: [...distinct].filter((id) => shipSkillIds.has(id)).length,
+    equipmentOnlySkillIds: [...distinct].filter((id) => !shipSkillIds.has(id)).length,
+    withAcceptedEffects: withAccepted,
+    withDeferredKnown: withDeferred,
+    withUnclassified: withUnclassified,
+    proseOnly,
+    confidenceDistribution,
+    augmentSkillRefs: augmentRefStrings.length,
+    augmentSkillRefsResolved: augmentRefStrings.filter((id) => skillIndex.has(id)).length,
+    coverageLedgerAvailable: ledger !== null,
+  };
+}
+
 /** Fixed, code-derived description of the inventory model. No account read. */
 const INVENTORY_MODEL: InventoryModel = {
   physicalCopyModel:
@@ -1423,6 +1529,34 @@ export function auditEquipment(projectRoot: string): EquipmentAudit {
   const augments = existsSync(augmentsPath)
     ? z.array(Augment).parse(JSON.parse(readFileSync(augmentsPath, "utf8")))
     : [];
+
+  // Skills + the coverage ledger + ships — for the equipment skill/effect
+  // resolver. All optional: a missing file degrades coverage to "unknown", it
+  // never fails the audit.
+  const skillsPath = resolve(projectRoot, `${MASTER_DIR_REL}/skills.json`);
+  const skills = existsSync(skillsPath)
+    ? z.array(Skill).parse(JSON.parse(readFileSync(skillsPath, "utf8")))
+    : [];
+  const shipsPath = resolve(projectRoot, `${MASTER_DIR_REL}/ships.json`);
+  const ships = existsSync(shipsPath)
+    ? z.array(Ship).parse(JSON.parse(readFileSync(shipsPath, "utf8")))
+    : [];
+  const ledgerPath = resolve(projectRoot, `${MASTER_DIR_REL}/reports/skill-effect-coverage.json`);
+  const ledger: SkillCoverageEntry[] | null = existsSync(ledgerPath)
+    ? (z
+        .object({
+          entries: z.array(
+            z
+              .object({
+                skillId: z.string(),
+                disposition: z.enum(["accepted", "deferred-known", "unclassified"]),
+              })
+              .loose(),
+          ),
+        })
+        .parse(JSON.parse(readFileSync(ledgerPath, "utf8")))
+        .entries.map((e) => ({ skillId: e.skillId, disposition: e.disposition })))
+    : null;
 
   const readRel = (rel: string): unknown => {
     const path = resolve(projectRoot, rel);
@@ -1521,6 +1655,7 @@ export function auditEquipment(projectRoot: string): EquipmentAudit {
     aircraft: buildAircraftCoverage(equipment, corpus),
     compatibility: buildCompatibilityCoverage(equipment),
     acquisition: buildAcquisitionCoverage(equipment, corpus),
+    skillEffects: buildSkillEffectCoverage(equipment, skills, ledger, augments, ships),
     inventoryModel: INVENTORY_MODEL,
     dossiers,
     augmentDossier,
@@ -1642,6 +1777,27 @@ export function formatEquipmentAudit(audit: EquipmentAudit): string {
   line(`  gear-lab recipes                ${acq.gearLabRecipes}  (MrLar gear_lab.json)`);
   line(`  barrage records                 ${acq.barrageRecords}  (MrLar barrages.json)`);
   line(`  items referencing a barrage     ${acq.itemsReferencingBarrage}`);
+  line();
+
+  const se = audit.skillEffects;
+  line("EQUIPMENT SKILLS / EFFECTS — RESOLVED (prose), effects NOT modelled");
+  line(`  coverage ledger available       ${se.coverageLedgerAvailable ? "yes" : "NO"}`);
+  line(`  items with skillIds             ${se.withSkillIds} / ${audit.totalEquipment}`);
+  line(`  total skill refs                ${se.totalSkillRefs}  (distinct ${se.distinctSkillIds})`);
+  line(`  resolved / unresolved refs      ${se.resolvedRefs} / ${se.unresolvedRefs}`);
+  line(`  items with >1 skillId           ${se.withMultipleSkillIds}`);
+  line(`  distinct ids shared with ships  ${se.sharedWithShips}`);
+  line(`  equipment-only skill ids        ${se.equipmentOnlySkillIds}`);
+  line(`  items with ACCEPTED effects     ${se.withAcceptedEffects}`);
+  line(`  items with deferred-known cov   ${se.withDeferredKnown}`);
+  line(`  items with unclassified cov     ${se.withUnclassified}`);
+  line(`  items PROSE-ONLY (not modelled) ${se.proseOnly}`);
+  line(`  confidence over items w/ skills ${dist(se.confidenceDistribution)}`);
+  line("    Equipment skills RESOLVE to normalized skills (name/type/description/");
+  line("    parameters), but none carry an accepted inferred effect and none are in");
+  line("    the ship-derived coverage ledger — so their effect text is real but NOT");
+  line("    modelled and NEVER scored. 'No accepted effect' is not 'no effect'.");
+  line(`  augment skill-upgrade refs      ${se.augmentSkillRefs} (resolved ${se.augmentSkillRefsResolved})  <- SEPARATE augment model, out of scope for the equipment resolver`);
   line();
 
   const im = audit.inventoryModel;

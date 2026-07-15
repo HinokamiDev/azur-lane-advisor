@@ -193,6 +193,23 @@ describe("weapon coverage", () => {
   });
 });
 
+describe("skill/effect coverage", () => {
+  it("reports equipment skill resolution, prose-only status, and out-of-scope augments", () => {
+    const se = audit.skillEffects;
+    const withSkills = equipment.filter((e) => e.skillIds.length > 0).length;
+    expect(se.withSkillIds).toBe(withSkills);
+    // Every equipment skill ref resolves; none carries an accepted effect today.
+    expect(se.unresolvedRefs).toBe(0);
+    expect(se.resolvedRefs).toBe(se.totalSkillRefs);
+    expect(se.withAcceptedEffects).toBe(0);
+    // They are all prose-only / low confidence — the effect text is not modelled.
+    expect(se.proseOnly).toBe(withSkills);
+    expect(se.confidenceDistribution.low).toBe(withSkills);
+    // Augment skill refs are reported but out of scope for the equipment resolver.
+    expect(se.augmentSkillRefs).toBeGreaterThan(0);
+  });
+});
+
 /* ---------------------------------------------------------------------------
  * Compatibility field coverage is measured correctly.
  * ------------------------------------------------------------------------- */

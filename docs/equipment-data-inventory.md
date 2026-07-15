@@ -96,7 +96,15 @@ Structured and safe to build on today:
 - **Enhancement / stats** — `maxLevel` (real cap; observed 3/6/7/10/11/13, never
   a fixed +10/+13) and `stats[].values` (one flat value per enhance step). Stat
   codes seen: `fp, avi, aa, hp, trp, hit, eva, asw, spd, rld, luck, oxygen`.
-- **Skills** — `skillIds` (193 items; ids into `skills.json`).
+- **Skills** — `skillIds` (193 items; ids into `skills.json`). A **resolver**
+  (`src/equipment/equipment-effects.ts`,
+  `getEquipmentEffectSummary(equipment, skills, coverage?)`) turns these into
+  structured summaries: resolved skill (name/type/prose description/parameters),
+  any accepted inferred effects, and coverage-ledger status. Measured: all 184
+  distinct equipment skill ids resolve, but **none carries an accepted effect**
+  and **none is in the ship-derived coverage ledger** — so equipment skills are
+  **prose-only** (real effect text, **not modelled**, never scored). "No accepted
+  effect" is not "no effect".
 - **Weapon performance** — `weaponPerformance` on **534 non-aircraft weapons**:
   `damage`/`reload`/`coefficient` per-enhancement series, `armorModifiers`
   `{light,medium,heavy}`, `count`/`ammo`/`bulletType`/`range`, `barrageIds`
@@ -131,10 +139,14 @@ Barrages are kept only as references — `barrages.json` (1137) is not resolved.
 each armament's prose `spread_angle` / secondary numerics. Barrages stay
 references.
 
-**Skill meaning / effects.** `skills.json` carries structured magnitudes but prose
-activation (see `docs/skill-data-audit.md`); Fernando `skill` / `equipment_skill`
-add prose text. MrLar `skill_levels` (per-skill level progression) exists on only
-a couple of items.
+**Skill meaning / effects.** Equipment `skillIds` are normalized and now *resolved*
+by a helper (above), but the effect MEANING is prose-only: `skills.json` carries
+structured magnitudes for *ship* skills yet equipment skills carry **no accepted
+inferred effect** and are absent from the coverage ledger; Fernando `skill` /
+`equipment_skill` add prose text. Deferred-known and unclassified effects are not
+scored. MrLar `skill_levels` (per-skill level progression) exists on only a couple
+of items. **Augment** `skillUpgrades` are a separate model (out of scope for the
+equipment resolver).
 
 **Upgrade / acquisition.** `equip_upgrade_cost.json` (coins + items per step, 927
 items), `gear_lab.json` + `equip_drops.lab_from/lab_to` (craft/upgrade paths, 330
