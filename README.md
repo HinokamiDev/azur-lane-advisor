@@ -71,6 +71,16 @@ Implemented:
   Weights are capped at 1.0 and never `NaN`; it reads **only** Applied Ship
   State. This is the demand side of a future fit engine — it does **not** score
   equipment, model weapon DPS, or allocate anything.
+- **Equipment Fit Engine v0** (`src/equipment-fit/fit.ts`) —
+  `analyzeEquipmentFit(...)` combines the existing compatibility gate, the
+  equipment stat contribution model, and the ship demand profile into a
+  **stat-fit** analysis for one ship slot (`fitScore`, breakdown, matched /
+  unmatched contributions, warnings, confidence), and `rankEquipmentFits(...)`
+  orders candidates for that slot. Compatibility is a hard gate (incompatible →
+  score 0). It is **stat-fit only** — it does **not** model weapon DPS, aircraft
+  payload, or gear skills (it warns when those are unmodeled), does **not**
+  allocate equipment across ships, and does **not** read personal inventory. See
+  [docs/equipment-fit-engine.md](docs/equipment-fit-engine.md).
 - **Advisor v0** (`src/advisor/`, Advisor tab, `GET /api/advisor/fleets`) — an
   **explainable heuristic**, *not an optimizer*. It answers "what should I improve
   in my saved fleets?": which positions are empty, which assigned ships look
