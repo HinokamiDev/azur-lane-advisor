@@ -54,6 +54,16 @@ Implemented:
   **Partial retrofit node selection is not supported** — a node's stat effect
   exists upstream only as prose. Measure it with `npm run ships:audit`; see
   [docs/ship-data-inventory.md](docs/ship-data-inventory.md).
+- **Equipment audit** (`npm run equipment:audit`) — a measurement-only inventory
+  of what is known about each equipment item. See
+  [docs/equipment-data-inventory.md](docs/equipment-data-inventory.md).
+- **Equipment Stat Contribution Model v0** (`src/equipment/equipment-stats.ts`) —
+  `getEquipmentStatContributions(equipment, enhancementLevel)` returns an item's
+  structured stat contribution at a given enhancement (`stats[].values[level]`).
+  Levels are **validated, never clamped**; a missing stat is `null`, a
+  source-stated `0` stays `0`, and it can never return `NaN`. It models **only**
+  flat stat lines — **no** weapon DPS, aircraft performance, gear skills, or
+  allocation. Account copy enhancement is passed in later by the fit engine.
 - **Advisor v0** (`src/advisor/`, Advisor tab, `GET /api/advisor/fleets`) — an
   **explainable heuristic**, *not an optimizer*. It answers "what should I improve
   in my saved fleets?": which positions are empty, which assigned ships look

@@ -211,6 +211,49 @@ path, drop locations, `servers`, unique-to-ship restriction *(missing)*.
 scaling, uptime) is a game rule that must be **sourced**, not curve-fitted — a
 plausible-but-wrong formula yields confident, precise, wrong numbers.
 
+## Equipment Stat Contribution Model v0
+
+Implemented in `src/equipment/equipment-stats.ts` — the first slice above, and
+the only equipment domain logic that exists so far.
+
+**What it does.** Given a normalized equipment record and an enhancement level,
+it returns the structured stat contribution the item provides at that level:
+
+```
+getEquipmentStatContributions(equipment, enhancementLevel)
+  -> { ok: true, equipmentId, enhancementLevel, maxLevel, contributions, warnings }
+   | { ok: false, error }
+getEquipmentStatValue(equipment, statCode, enhancementLevel)  -> number | null
+validateEnhancementLevel(equipment, enhancementLevel)         -> { ok, ... }
+```
+
+Each contribution is `{ equipmentId, stat, known, value, enhancementLevel,
+source }` — enough for a future fit explanation to say "this item gives +45 AVI
+at +10" without any UI text living here.
+
+**Enhancement-level indexing.** The value is a direct lookup:
+`stats[].values[enhancementLevel]`. This is exact because the audit verified
+`values.length === maxLevel + 1` for every stat-bearing item (zero exceptions).
+The level must be an integer in `[0, maxLevel]`; out-of-range and non-integer
+levels are **rejected** (`{ ok: false }`), never silently clamped. The recognized
+stat codes are measured, not assumed: `hp, fp, trp, avi, aa, rld, hit, eva, asw,
+spd, luck, oxygen`. An unrecognized code is preserved with a warning and
+`known: false` — never remapped.
+
+**Missing / sparse / zero.** A stat the item does not grant is `null`, never `0`.
+A source-stated `0` (e.g. Rammer's `fp` at +0) is kept as `0`. Nothing can return
+`NaN`: a non-finite value is dropped with a warning.
+
+**What it does NOT do (deliberate boundaries).**
+
+- It does **not** model weapon DPS (damage / reload / coefficient / armor_mod are
+  still only in the unnormalized MrLar `weapon` object).
+- It does **not** model aircraft performance or plane payloads.
+- It does **not** model equipment skills or special effects.
+- It does **not** read account inventory and it **allocates nothing** — account
+  copy enhancement is passed in later by the fit/allocation engine; this module
+  never reads it.
+
 ## Limitations
 
 - Counts reflect the current pinned upstream clones under `external/` and the
