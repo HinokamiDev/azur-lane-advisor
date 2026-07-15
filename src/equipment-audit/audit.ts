@@ -739,54 +739,54 @@ const FACTS: readonly FactSpec[] = [
     present: NEVER,
   },
 
-  /* -- aircraft ---------------------------------------------------------- */
+  /* -- aircraft (NORMALIZED from MrLar aircraft weapon + armaments) ------- */
   {
     category: "aircraft",
     fact: "plane HP / HP growth",
-    status: "upstream-only",
-    normalizedField: null,
+    status: "normalized",
+    normalizedField: "aircraftPerformance.planeStats.hp / hpGrowth",
     source: "MrLar weapon.hp[], weapon.hp_growth[]",
     shape: "structured",
-    optimizerSafe: false,
+    optimizerSafe: true,
     priority: "high",
-    note: "plane survivability; only aircraft-type gear carries it",
-    present: (e, c) => arr(weaponOf(c, e)?.["hp"]),
+    note: "per-enhance series; plane survivability. SOURCE FACT, no airstrike math",
+    present: (e) => (e.aircraftPerformance?.planeStats.hp?.length ?? 0) > 0,
   },
   {
     category: "aircraft",
     fact: "plane speed / dodge / crash damage",
-    status: "upstream-only",
-    normalizedField: null,
+    status: "normalized",
+    normalizedField: "aircraftPerformance.planeStats.{speed,dodge,dodgeLimit,crashDamage}",
     source: "MrLar weapon.speed, dodge, dodge_limit, crash_dmg",
     shape: "structured",
-    optimizerSafe: false,
+    optimizerSafe: true,
     priority: "medium",
-    note: "flight performance + collision damage",
-    present: (e, c) => num(weaponOf(c, e)?.["crash_dmg"]),
+    note: "scalar flight performance + collision damage",
+    present: (e) => e.aircraftPerformance?.planeStats.crashDamage != null,
   },
   {
     category: "aircraft",
     fact: "plane payload (bombs / torpedoes / guns)",
-    status: "upstream-only",
-    normalizedField: null,
+    status: "normalized",
+    normalizedField: "aircraftPerformance.armaments[]",
     source: "MrLar armaments[]",
     shape: "structured",
-    optimizerSafe: false,
+    optimizerSafe: true,
     priority: "high",
-    note: "the ordnance the plane drops — each a full weapon object (damage/count/armor_mod/barrage). The real payoff of a bomber",
-    present: (e, c) => armamentsOf(c, e).length > 0,
+    note: "each munition kept as a fact (kind/damage/count/armor_mod/barrage ref). kind derived from source weapon_type; not combined into airstrike math",
+    present: (e) => (e.aircraftPerformance?.armaments.length ?? 0) > 0,
   },
   {
     category: "aircraft",
-    fact: "interceptor stats",
-    status: "upstream-only",
-    normalizedField: null,
-    source: "MrLar weapon.is_interceptor + intercept_* fields",
+    fact: "interceptor availability",
+    status: "normalized",
+    normalizedField: "aircraftPerformance.interceptor",
+    source: "MrLar weapon.is_interceptor + intercept_count/reload",
     shape: "structured",
-    optimizerSafe: false,
+    optimizerSafe: true,
     priority: "low",
-    note: "fighter interception model",
-    present: (e, c) => weaponOf(c, e)?.["is_interceptor"] === true,
+    note: "availability + count + reload series. The rare int_* fields (dodge/speed) are NOT modelled",
+    present: (e) => e.aircraftPerformance?.interceptor.available === true,
   },
 
   /* -- skills / effects -------------------------------------------------- */
@@ -1087,6 +1087,18 @@ export interface AircraftCoverage {
   readonly withInterceptor: number;
   /** distinct armament (payload) weapon_type ids seen. */
   readonly payloadWeaponTypes: readonly number[];
+  /** Normalized items carrying an `aircraftPerformance` block. */
+  readonly normalizedWithPerformance: number;
+  /** aircraft with each derived armament kind. */
+  readonly withGun: number;
+  readonly withBomb: number;
+  readonly withTorpedo: number;
+  readonly withRocket: number;
+  readonly totalArmaments: number;
+  /** armaments whose kind could not be derived (weapon_type unmapped). */
+  readonly unknownKindArmaments: number;
+  /** records/armaments carrying a normalization warning. */
+  readonly normalizedWithWarnings: number;
 }
 
 export interface CompatibilityCoverage {
@@ -1271,6 +1283,22 @@ function buildAircraftCoverage(equipment: readonly Equipment[], c: Corpus): Airc
     }
   }
 
+  const withPerf = equipment.filter((e) => e.aircraftPerformance !== undefined);
+  const hasKind = (k: string) =>
+    withPerf.filter((e) => e.aircraftPerformance!.armaments.some((a) => a.kind === k)).length;
+  let totalArmaments = 0;
+  let unknownKind = 0;
+  let warned = 0;
+  for (const e of withPerf) {
+    const ap = e.aircraftPerformance!;
+    if (ap.warnings.length > 0) warned += 1;
+    for (const a of ap.armaments) {
+      totalArmaments += 1;
+      if (a.kind === "unknown") unknownKind += 1;
+      if (a.warnings.length > 0) warned += 1;
+    }
+  }
+
   return {
     mrlarAircraft,
     normalizedHasAircraft: equipment.filter((e) => e.hasAircraft).length,
@@ -1278,6 +1306,14 @@ function buildAircraftCoverage(equipment: readonly Equipment[], c: Corpus): Airc
     withPlaneHp,
     withInterceptor,
     payloadWeaponTypes: [...payloadTypes].sort((a, b) => a - b),
+    normalizedWithPerformance: withPerf.length,
+    withGun: hasKind("gun"),
+    withBomb: hasKind("bomb"),
+    withTorpedo: hasKind("torpedo"),
+    withRocket: hasKind("rocket"),
+    totalArmaments,
+    unknownKindArmaments: unknownKind,
+    normalizedWithWarnings: warned,
   };
 }
 
@@ -1560,20 +1596,31 @@ export function formatEquipmentAudit(audit: EquipmentAudit): string {
   line(`  raw game weapon_property table  ${w.rawWeaponTableStub ? "EMPTY STUB" : "present"}`);
   line("    The raw ShareCfg weapon table is a 2-byte stub; MrLar `weapon` carries");
   line("    the resolved firing values, which is what is normalized above.");
-  line("  STILL NOT NORMALIZED: aircraft payload/performance, equipment skills,");
-  line("  and weapon `buffs` / `spread_angle` (prose). Barrages are references only.");
+  line("  STILL NOT NORMALIZED: equipment skills, and weapon `buffs` /");
+  line("  `spread_angle` (prose). Barrages are references only.");
   line();
 
   const ac = audit.aircraft;
-  line("AIRCRAFT — UPSTREAM-ONLY");
+  line("AIRCRAFT — NORMALIZED (source facts, NOT airstrike DPS)");
   line(`  MrLar aircraft-type weapon      ${ac.mrlarAircraft}`);
-  line(`  normalized hasAircraft boolean  ${ac.normalizedHasAircraft}  <- ALL that survives`);
-  line(`  items with a payload (armaments) ${ac.withArmaments}  (bombs / torpedoes / guns the plane drops)`);
-  line(`  items with plane HP array        ${ac.withPlaneHp}`);
-  line(`  interceptor-capable planes       ${ac.withInterceptor}`);
+  line(`  normalized hasAircraft boolean  ${ac.normalizedHasAircraft}`);
+  line(`  normalized aircraftPerformance  ${ac.normalizedWithPerformance}`);
+  line(`  planes with an HP series        ${ac.withPlaneHp}`);
+  line(`  interceptor-capable planes      ${ac.withInterceptor}`);
+  line(`  planes with a payload           ${ac.withArmaments}`);
+  line(`  total armaments                 ${ac.totalArmaments}`);
+  line(`    by derived kind (from source weapon_type / bullet_type):`);
+  line(`      planes with a gun           ${ac.withGun}`);
+  line(`      planes with a bomb          ${ac.withBomb}`);
+  line(`      planes with a torpedo       ${ac.withTorpedo}`);
+  line(`      planes with a rocket        ${ac.withRocket}`);
+  line(`    armaments of UNKNOWN kind     ${ac.unknownKindArmaments}  (weapon_type unmapped — e.g. depth charges; warned, not guessed)`);
+  line(`  records/armaments with a warning ${ac.normalizedWithWarnings}`);
+  line("    Each armament is kept as a FACT: kind + damage series + count +");
+  line("    armor_mod + barrage REFERENCE. Nothing is combined into airstrike math.");
   line(`  payload weapon_type ids seen     ${ac.payloadWeaponTypes.join(", ")}`);
-  line("    A bomber's real value is its armaments[] payload — each a full weapon");
-  line("    object (damage/count/armor_mod/barrage). None of it is normalized.");
+  line("  STILL NOT NORMALIZED: the rare interceptor int_* fields (dodge/speed),");
+  line("  weapon `spread_angle` / `buffs` (prose), and equipment skills.");
   line();
 
   const cmp = audit.compatibility;
@@ -1674,22 +1721,21 @@ export function formatEquipmentAudit(audit: EquipmentAudit): string {
 
   line("Recommended next slices — SMALL, and in this order (NOT implemented here)");
   line();
-  line("  DONE: equipment stat-contribution model (src/equipment/equipment-stats.ts),");
-  line("        Equipment Fit Engine v0 (stat-fit + compatibility), and NON-AIRCRAFT");
-  line("        weapon performance (equipment.weaponPerformance — source facts, no DPS).");
+  line("  DONE: equipment stat-contribution model, Equipment Fit Engine v0 (stat-fit +");
+  line("        compatibility), NON-AIRCRAFT weapon performance (weaponPerformance), and");
+  line("        AIRCRAFT performance (aircraftPerformance) — all source facts, no DPS.");
   line();
-  line("  1. Equipment Fit Engine v1 that CONSUMES weaponPerformance.");
-  line("     The fit engine is still stat-fit only; wire in damage/reload/armor");
-  line("     modifiers via getEquipmentWeaponPerformanceAtLevel() — WITHOUT inventing");
-  line("     a DPS formula.");
+  line("  1. Equipment Fit Engine v1 that CONSUMES weaponPerformance + aircraftPerformance.");
+  line("     The fit engine is still stat-fit only; wire in damage/reload/armor modifiers");
+  line("     and payload via getEquipmentWeaponPerformanceAtLevel() /");
+  line("     getEquipmentAircraftPerformanceAtLevel() — WITHOUT inventing a DPS formula.");
   line();
-  line("  2. Normalize AIRCRAFT payload/performance (weapon plane bodies +");
-  line("     armaments[]) if weapon coverage shows aircraft is the next blocker.");
+  line("  2. Normalize equipment SKILLS / special effects, or run a stage enemy-data");
+  line("     audit so armor modifiers can be matched to content armor classes.");
   line();
-  line("  Deliberately NOT next: reverse-engineering DPS formulas. The inputs now");
-  line("  exist (weaponPerformance), but the exact damage expression (slot efficiency,");
-  line("  ship FP scaling, uptime) is a game rule that must be SOURCED, not");
-  line("  curve-fitted.");
+  line("  Deliberately NOT next: reverse-engineering DPS / airstrike formulas. The inputs");
+  line("  now exist (weaponPerformance, aircraftPerformance), but the exact damage");
+  line("  expressions are game rules that must be SOURCED, not curve-fitted.");
   line();
 
   return out.join("\n");

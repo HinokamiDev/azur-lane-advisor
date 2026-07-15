@@ -661,6 +661,99 @@ export const EquipmentWeaponPerformance = z.object({
 });
 export type EquipmentWeaponPerformance = z.infer<typeof EquipmentWeaponPerformance>;
 
+/**
+ * One munition an aircraft carries (`armaments[]`) — a gun burst, a bomb, a
+ * torpedo or a rocket. A weapon-like object with its OWN per-enhancement series.
+ *
+ * `kind` is derived ONLY from the source `weapon_type` (+ `bullet_type` to split
+ * torpedo vs rocket); an unrecognized combination stays `"unknown"` with a
+ * warning rather than a guess. `weaponType` / `bulletType` / `name` are kept raw
+ * so a consumer can always re-derive. Nothing is combined into airstrike math.
+ */
+export const AircraftArmament = z.object({
+  /** Position in the source `armaments[]` array — stable identity. */
+  sourceIndex: z.number().int(),
+  kind: z.enum(["gun", "bomb", "torpedo", "rocket", "unknown"]),
+  /** Source `name`, e.g. "4 x 12.7mm Cannon". Verbatim. */
+  name: z.string().nullable(),
+  damage: EnhancementNumberSeries.nullable(),
+  /** Present for guns; null for single-drop bombs/torpedoes (empty upstream). */
+  reload: EnhancementNumberSeries.nullable(),
+  coefficient: EnhancementNumberSeries.nullable(),
+  count: z.number().nullable(),
+  ammo: z.number().nullable(),
+  bulletType: z.number().int().nullable(),
+  weaponType: z.number().int().nullable(),
+  armorModifiers: ArmorModifiers.nullable(),
+  range: z.tuple([z.number(), z.number()]).nullable(),
+  /** Source `airdrop` flag (bombs/torpedoes dropped vs guns fired). */
+  airdrop: z.boolean().nullable(),
+  /** Barrage REFERENCES only. Never resolved. */
+  barrageIds: z.array(z.string()),
+  rawRefs: z.object({
+    barrageId: z.string().optional(),
+    bulletId: z.string().optional(),
+    weaponId: z.string().optional(),
+  }),
+  warnings: z.array(z.string()),
+});
+export type AircraftArmament = z.infer<typeof AircraftArmament>;
+
+/**
+ * Aircraft plane-body stats + interceptor facts. Source facts, NOT airstrike DPS.
+ *
+ * The plane's damage lives on its {@link AircraftArmament} payload, not here.
+ * `hp` / `hpGrowth` / `reload` are per-enhancement series; the rest are scalars.
+ */
+export const AircraftPlaneStats = z.object({
+  hp: EnhancementNumberSeries.nullable(),
+  hpGrowth: EnhancementNumberSeries.nullable(),
+  /** The plane's own reload/airstrike-cooldown series. */
+  reload: EnhancementNumberSeries.nullable(),
+  speed: z.number().nullable(),
+  dodge: z.number().nullable(),
+  dodgeLimit: z.number().nullable(),
+  crashDamage: z.number().nullable(),
+  /** Planes launched per sortie (`weapon.count`). */
+  count: z.number().nullable(),
+});
+export type AircraftPlaneStats = z.infer<typeof AircraftPlaneStats>;
+
+export const AircraftInterceptor = z.object({
+  /** MrLar `is_interceptor`. */
+  available: z.boolean(),
+  count: z.number().nullable(),
+  reload: EnhancementNumberSeries.nullable(),
+});
+export type AircraftInterceptor = z.infer<typeof AircraftInterceptor>;
+
+/**
+ * Structured aircraft equipment facts, for AIRCRAFT weapons only (fighters,
+ * dive/torpedo bombers, seaplanes, ASW planes) — the `weapon.aircraft === true`
+ * plane body plus its `armaments[]` payload.
+ *
+ * SOURCE FACTS, not a model: no airstrike damage, no interception score, and
+ * barrage ids are references. Non-aircraft weapons carry `weaponPerformance`
+ * instead; the two are mutually exclusive.
+ */
+export const EquipmentAircraftPerformance = z.object({
+  source: z.literal("mrlar-azur-lane-data:equipments[].weapon/armaments"),
+  /** The equipment type code (fighter / dive_bomber / torpedo_bomber / …). */
+  aircraftType: z.string().nullable(),
+  planeStats: AircraftPlaneStats,
+  interceptor: AircraftInterceptor,
+  armaments: z.array(AircraftArmament),
+  rawRefs: z.object({
+    aircraftId: z.string().optional(),
+    weaponId: z.string().optional(),
+    barrageIds: z.array(z.string()),
+  }),
+  /** True when hp / hpGrowth / reload all have length `maxLevel + 1`. */
+  aligned: z.boolean(),
+  warnings: z.array(z.string()),
+});
+export type EquipmentAircraftPerformance = z.infer<typeof EquipmentAircraftPerformance>;
+
 export const Equipment = z.object({
   id: z.string().min(1),
   sourceIds: SourceIdentifiers,
@@ -685,6 +778,12 @@ export const Equipment = z.object({
    * stay valid, which is why this is optional rather than nullable-required.
    */
   weaponPerformance: EquipmentWeaponPerformance.optional(),
+  /**
+   * Structured aircraft facts, for AIRCRAFT weapons only (plane body + payload).
+   * Mutually exclusive with `weaponPerformance`; optional so records without it
+   * stay valid.
+   */
+  aircraftPerformance: EquipmentAircraftPerformance.optional(),
   labels: z.array(z.string()),
   speciality: z.string(),
   tech: z.number().int(),

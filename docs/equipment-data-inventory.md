@@ -31,9 +31,17 @@
   `{light,medium,heavy}`, `count`/`ammo`/`bulletType`/`range` scalars/pairs, and
   `barrage_id` kept as a **reference**. These are **source facts, not DPS** —
   nothing is combined into a damage-per-second number, barrages are not resolved,
-  and `spread_angle`/`buffs` (prose) stay unnormalized. **Aircraft** `weapon`
-  bodies and `armaments[]` payloads (180 items) remain **not** normalized, and
-  **equipment skills** are still not modeled.
+  and `spread_angle`/`buffs` (prose) stay unnormalized.
+- **Aircraft performance is now NORMALIZED** (`equipment.aircraftPerformance`, on
+  **180 aircraft**): plane `hp`/`hpGrowth`/`reload` per-enhancement series,
+  `speed`/`dodge`/`dodgeLimit`/`crashDamage`/`count` scalars, `interceptor`
+  availability/count/reload, and the `armaments[]` payload (391 munitions:
+  218 guns, 110 bombs, 47 torpedoes, 8 rockets, 8 unknown depth-charges). Each
+  armament keeps its own `damage` series, `armorModifiers`, `count`, and a
+  barrage **reference**; `kind` is derived only from the source `weapon_type`
+  (+`bullet_type`), unmapped types stay `"unknown"` and warned. **Source facts,
+  not airstrike DPS.** `weaponPerformance` and `aircraftPerformance` are mutually
+  exclusive. **Equipment skills** are still not modeled.
 - **The raw game weapon tables are not the source.** `weapon_property.json`,
   `aircraft_template.json`, `barrage_template.json`, and
   `spweapon_data_statistics.json` are all **2-byte empty stubs** in this checkout.
@@ -95,6 +103,13 @@ Structured and safe to build on today:
   (references). **Source facts, not DPS.** Read at a level with
   `getEquipmentWeaponPerformanceAtLevel(equipment, level)` in
   `src/equipment/weapon-performance.ts` (null-safe, never NaN).
+- **Aircraft performance** — `aircraftPerformance` on **180 aircraft**: plane
+  `hp`/`hpGrowth`/`reload` series, `speed`/`dodge`/`dodgeLimit`/`crashDamage`/
+  `count` scalars, `interceptor`, and the `armaments[]` payload (each with its
+  own `damage` series, `armorModifiers`, `kind`, and barrage reference). **Source
+  facts, not airstrike DPS.** Read at a level with
+  `getEquipmentAircraftPerformanceAtLevel(equipment, level)` in
+  `src/equipment/aircraft-performance.ts`.
 - **Assets** — `iconRef` + the asset-catalog icon URL (references only).
 
 `speciality` is normalized but **prose** (`Lock` / `Volley` / `Torpedo` / `N/A`)
@@ -110,11 +125,11 @@ normalized (above). What is **still** unnormalized from MrLar `weapon`: the pros
 (`velocity`, `spread`, `angle`, `shell_range`, `bullet_id`, `pierce`, `delay`).
 Barrages are kept only as references — `barrages.json` (1137) is not resolved.
 
-**Aircraft — MrLar `weapon` + `armaments[]` (180 planes).** `hp[]` / `hp_growth[]`,
-`speed`, `dodge` / `dodge_limit`, `crash_dmg`, the interceptor block
-(`is_interceptor` + `intercept_*`, 81 planes), and the `armaments[]` payload —
-each dropped munition is a full weapon object (`damage` / `count` / `armor_mod` /
-`barrage_id`). Only `hasAircraft` survives.
+**Aircraft PROSE / rare fields.** The core aircraft facts are now normalized
+(above). What is **still** unnormalized: the rare interceptor `int_*` fields
+(`int_dodge` on 3, `int_speed` on 2, `int_hp_growth`/`int_dodge_limit` on 1), and
+each armament's prose `spread_angle` / secondary numerics. Barrages stay
+references.
 
 **Skill meaning / effects.** `skills.json` carries structured magnitudes but prose
 activation (see `docs/skill-data-audit.md`); Fernando `skill` / `equipment_skill`
@@ -185,19 +200,20 @@ allocation engine will layer *ranking* on top of this existing *legality* check.
 
 **High** — needed to say "this item is good on this ship":
 stat values by enhancement *(normalized)*, weapon `damage` / `reload` /
-`coefficient` / `armorModifiers` / `count` *(now normalized —
-`weaponPerformance`, source facts not DPS)*, plane `hp` and `armaments` payload
-*(still upstream-only)*.
+`coefficient` / `armorModifiers` / `count` *(normalized — `weaponPerformance`)*,
+plane `hp` and `armaments` payload *(normalized — `aircraftPerformance`)*. All
+source facts, not DPS.
 
 **Medium** — useful refinements:
-weapon `range` / `ammo` / `bulletType` / `barrageIds` *(now normalized as facts /
-references)*; `velocity` / `spread` / `spread_angle` *(still upstream prose)*;
-plane speed/dodge, equipment skill meaning, enhancement cost, gear-lab path, drop
-locations, `servers`, unique-to-ship restriction *(missing)*.
+weapon/armament `range` / `ammo` / `bulletType` / `barrageIds` *(normalized as
+facts / references)*; plane `speed`/`dodge`/`crashDamage`, interceptor
+*(normalized)*; `velocity` / `spread` / `spread_angle` *(still upstream prose)*;
+equipment skill meaning, enhancement cost, gear-lab path, drop locations,
+`servers`, unique-to-ship restriction *(missing)*.
 
 **Low** — display-only or low-trust:
-`speciality` label, prose descriptions, `buffs` text, interceptor stats,
-`skill_levels`, raw `weapon_property` stub, research source *(missing)*.
+`speciality` label, prose descriptions, `buffs` text, rare interceptor `int_*`
+fields, `skill_levels`, raw `weapon_property` stub, research source *(missing)*.
 
 ## Recommended next implementation slices (not implemented here)
 
@@ -210,17 +226,24 @@ locations, `servers`, unique-to-ship restriction *(missing)*.
    **not DPS**. The `armaments` payload was intentionally left to aircraft
    normalization (see below), and `barrage_id` is a **reference** — barrages are
    not resolved.
-3. **Equipment Fit Engine v1 that consumes `weaponPerformance`.** The Fit Engine
-   is still **stat-fit only**; it does not read the new weapon facts yet. A v1
-   would use `getEquipmentWeaponPerformanceAtLevel()` to reason about
-   damage/reload/armor-modifier fit — without inventing a DPS formula.
-4. **Normalize aircraft payload/performance** (`weapon` plane bodies +
-   `armaments[]`) if weapon coverage shows aircraft is the next blocker.
+3. ~~**Normalize aircraft payload/performance.**~~ **Done** —
+   `aircraftPerformance` on 180 aircraft (plane stats + `armaments[]` with
+   source-derived `kind`). Source facts, **not airstrike DPS**.
+4. **Equipment Fit Engine v1 that consumes weapon + aircraft facts.** The Fit
+   Engine is still **stat-fit only**; it does not read `weaponPerformance` or
+   `aircraftPerformance` yet. A v1 would use
+   `getEquipmentWeaponPerformanceAtLevel()` /
+   `getEquipmentAircraftPerformanceAtLevel()` to reason about damage / reload /
+   armor-modifier / payload fit — without inventing a DPS or airstrike formula.
+5. **Normalize equipment skills / special effects**, or run a **stage enemy data
+   audit** (armor types / compositions) so armor modifiers can be matched to
+   content.
 
-**Deliberately not next:** reverse-engineering DPS formulas. The inputs now exist
-(`weaponPerformance`), but the exact damage expression (slot efficiency, ship FP
-scaling, uptime) is a game rule that must be **sourced**, not curve-fitted — a
-plausible-but-wrong formula yields confident, precise, wrong numbers.
+**Deliberately not next:** reverse-engineering DPS / airstrike formulas. The
+inputs now exist (`weaponPerformance`, `aircraftPerformance`), but the exact
+damage expressions (slot efficiency, ship stat scaling, uptime, air power) are
+game rules that must be **sourced**, not curve-fitted — a plausible-but-wrong
+formula yields confident, precise, wrong numbers.
 
 ## Equipment Stat Contribution Model v0
 

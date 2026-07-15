@@ -178,6 +178,19 @@ describe("weapon coverage", () => {
     expect(audit.aircraft.withArmaments).toBe(audit.aircraft.mrlarAircraft);
     expect(audit.aircraft.withArmaments).toBeGreaterThan(0);
   });
+
+  it("reports normalized aircraftPerformance coverage from the master records", () => {
+    const withPerf = equipment.filter((e) => e.aircraftPerformance !== undefined).length;
+    expect(audit.aircraft.normalizedWithPerformance).toBe(withPerf);
+    expect(withPerf).toBe(audit.aircraft.mrlarAircraft);
+    // Aircraft facts are now normalized, not upstream-only.
+    const hp = audit.facts.find((f) => f.category === "aircraft" && f.fact.startsWith("plane HP"));
+    expect(hp?.status).toBe("normalized");
+    expect(hp?.coverage).toBe(withPerf);
+    // Payload kinds are derived and counted; unknown kinds are surfaced.
+    expect(audit.aircraft.totalArmaments).toBeGreaterThan(audit.aircraft.mrlarAircraft);
+    expect(audit.aircraft.unknownKindArmaments).toBe(audit.aircraft.normalizedWithWarnings);
+  });
 });
 
 /* ---------------------------------------------------------------------------

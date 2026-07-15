@@ -71,9 +71,9 @@ export function buildWeaponPerformance(
     count: finiteOrNull(rawWeapon.count),
     ammo: finiteOrNull(rawWeapon.ammo),
     bulletType: intOrNull(rawWeapon.bullet_type),
-    range: numberPair(rawWeapon.range, "range", warnings),
-    armorModifiers: armorTriple(rawWeapon.armor_mod, warnings),
-    volley: numberPair(rawWeapon.volley_info, "volley_info", warnings),
+    range: numberPair(rawWeapon.range, "weapon.range", warnings),
+    armorModifiers: armorTriple(rawWeapon.armor_mod, warnings, "weapon.armor_mod"),
+    volley: numberPair(rawWeapon.volley_info, "weapon.volley_info", warnings),
     barrageIds,
     rawRefs,
     aligned,
@@ -112,27 +112,30 @@ export function normalizeEnhancementSeries(
   return clean;
 }
 
-function armorTriple(
+/** Label an `armor_mod` triple as `{light, medium, heavy}`, or null. Reusable. */
+export function armorTriple(
   raw: unknown,
   warnings: string[],
+  label = "armor_mod",
 ): EquipmentWeaponPerformance["armorModifiers"] {
   if (raw === undefined || raw === null) return null;
   if (!Array.isArray(raw)) {
-    warnings.push("weapon.armor_mod is not an array");
+    warnings.push(`${label} is not an array`);
     return null;
   }
   const nums = raw.filter((n): n is number => typeof n === "number" && Number.isFinite(n));
   if (nums.length !== 3) {
-    warnings.push(`weapon.armor_mod length ${raw.length} != 3; not labelled`);
+    warnings.push(`${label} length ${raw.length} != 3; not labelled`);
     return null;
   }
   return { light: nums[0]!, medium: nums[1]!, heavy: nums[2]! };
 }
 
-function numberPair(raw: unknown, field: string, warnings: string[]): [number, number] | null {
+/** Read a fixed `[min, max]` (or `[a, b]`) numeric pair, or null. Reusable. */
+export function numberPair(raw: unknown, field: string, warnings: string[]): [number, number] | null {
   if (raw === undefined || raw === null) return null;
   if (!Array.isArray(raw)) {
-    warnings.push(`weapon.${field} is not an array`);
+    warnings.push(`${field} is not an array`);
     return null;
   }
   const nums = raw.filter((n): n is number => typeof n === "number" && Number.isFinite(n));

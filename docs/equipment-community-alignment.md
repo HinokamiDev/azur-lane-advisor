@@ -7,16 +7,17 @@
 > by `npm run equipment:fit-audit` (`src/equipment-fit/alignment-audit.ts`);
 > community reasoning is summarized by hand below.
 
-> **Update — the data gap this audit found is now closed (recommended slice A
-> done).** Weapon combat facts are normalized as `equipment.weaponPerformance`
-> for **534 non-aircraft weapons** — `damage` / `reload` / `coefficient`
-> per-enhancement series, `armorModifiers` `{light,medium,heavy}`, `count` /
-> `ammo` / `bulletType` / `range`, and `barrageIds` (references). These are
-> **source facts, not DPS**. **The Fit Engine v0 below is unchanged and still
-> does not read them**, so every `not-evaluable` / stat-sliver verdict in this
-> report still describes the *current* engine. Consuming these facts is the job
-> of a future Fit Engine v1; this audit's numbers are deliberately not re-scored.
-> Aircraft payload/performance and equipment skills remain **not** normalized.
+> **Update — the data gaps this audit found are now closed.** Weapon combat
+> facts are normalized as `equipment.weaponPerformance` for **534 non-aircraft
+> weapons** (`damage`/`reload`/`coefficient` series, `armorModifiers`, `count`/
+> `ammo`/`bulletType`/`range`, `barrageIds` references), and **aircraft** facts as
+> `equipment.aircraftPerformance` for **180 aircraft** (plane stats + the
+> `armaments[]` payload with source-derived `kind`). These are **source facts,
+> not DPS / airstrike math**. **The Fit Engine v0 below is unchanged and still
+> does not read either block**, so every `not-evaluable` / stat-sliver verdict in
+> this report still describes the *current* engine. Consuming these facts is the
+> job of a future Fit Engine v1; this audit's numbers are deliberately not
+> re-scored. **Equipment skills** remain **not** normalized.
 
 ## Executive summary
 
@@ -145,19 +146,22 @@ Tally: **aligned 4** (11280, 1060, 96000, 1000) · **partially-aligned 3** (3416
 
 ## Recommended next implementation slice
 
-**A — Normalize weapon performance fields from the MrLar `weapon` object.**
-✅ **Done** — `equipment.weaponPerformance` now carries `damage`/`reload`/
-`coefficient`/`armorModifiers`/`count`/`ammo`/`bulletType`/`range`/`barrageIds`
-for 534 non-aircraft weapons, as source facts (no DPS). It was the single change
-that unblocked the most fixtures, from local, structured, enhancement-aligned
-data, and it delivers the armor-modifier signal (gap #2) in the same object.
+**A — Normalize weapon performance** ✅ **Done** — `equipment.weaponPerformance`
+(534 non-aircraft weapons: `damage`/`reload`/`coefficient` series,
+`armorModifiers`, `count`/`ammo`/`bulletType`/`range`, `barrageIds` refs). Source
+facts, no DPS.
 
-**Next after this:** an Equipment Fit Engine **v1** that *consumes*
-`weaponPerformance` via `getEquipmentWeaponPerformanceAtLevel()` — the fixtures
-that are `not-evaluable` above become evaluable only once the engine reads these
-facts (it still does not). B (aircraft) and C (skills) remain open and help fewer
-fixtures; D (content profile) is premature; E (owned-inventory ranking) would
-still ship a ranker blind to weapon combat until v1 lands.
+**B — Normalize aircraft payload/performance** ✅ **Done** —
+`equipment.aircraftPerformance` (180 aircraft: plane stats + `armaments[]` payload
+with source-derived `kind`). Source facts, no airstrike math.
+
+**Next:** an Equipment Fit Engine **v1** that *consumes* both blocks via
+`getEquipmentWeaponPerformanceAtLevel()` /
+`getEquipmentAircraftPerformanceAtLevel()` — the `not-evaluable` fixtures above
+become evaluable only once the engine reads these facts (it still does not). C
+(equipment skills) remains open; a stage enemy-data audit would let armor
+modifiers be matched to content; E (owned-inventory ranking) would still ship a
+ranker blind to combat until v1 lands.
 
 ## Limitations
 
